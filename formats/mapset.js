@@ -103,15 +103,19 @@ RS.MapSetFmt = (() => {
     if (offsets[imageCount] < 0 || spriteBase + offsets[imageCount] > u8.length) throw new Error("スプライトデータが範囲外です");
 
     const sprites = [];
+    let repIndex = 0, bestArea = -1;
     for (let i = 0; i < imageCount; i++) {
       const off = offsets[i];
       if (off < 0 || spriteBase + off + 8 > u8.length) throw new Error("スプライト " + i + " のヘッダが不正です");
       const p = spriteBase + off;
       const width = i16(u8, p), height = i16(u8, p + 2), offsetX = i16(u8, p + 4), offsetY = i16(u8, p + 6);
-      if (!(width > 0) || !(height > 0) || width > 16384 || height > 16384) throw new Error("スプライト " + i + " のサイズが不正です");
+      const empty = width === 0 && height === 0;
+      if (!empty && (!(width > 0) || !(height > 0) || width > 16384 || height > 16384)) throw new Error("スプライト " + i + " のサイズが不正です");
       const nextOff = i + 1 < imageCount ? offsets[i + 1] : offsets[imageCount];
       const end = spriteBase + Math.max(off, nextOff);
-      sprites.push({ width, height, offsetX, offsetY, dataStart: p + 8, dataEnd: end });
+      sprites.push({ width, height, offsetX, offsetY, dataStart: p + 8, dataEnd: end, empty });
+      const area = width * height;
+      if (area > bestArea) { bestArea = area; repIndex = i; }
     }
 
     // Shadow / outline sections (same layout as Engine cSPRITE::Load)
@@ -154,13 +158,17 @@ RS.MapSetFmt = (() => {
     const attr = u8.length >= 8 ? i32(u8, u8.length - 8) : 0;
     return {
       kind: isRbd ? "RBD" : "ROD", bpp, imageCount, anmCount, alpha, anmType, crashType,
-      hasOutline, hasShadow, half, putMethod, attr, fps, animations, sprites, palette, u8
+      hasOutline, hasShadow, half, putMethod, attr, fps, animations, sprites, repIndex, palette, u8
     };
   }
 
   function decodeSpriteCanvas(model, index) {
     const sp = model.sprites[index];
     if (!sp) throw new Error("スプライト番号が範囲外です");
+    if (sp.empty) {
+      const cv = document.createElement("canvas"); cv.width = 1; cv.height = 1;
+      cv._empty = true; cv._opaque = 0; return cv;
+    }
     const w = sp.width, h = sp.height, u8 = model.u8, pal = model.palette;
     const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
     const ctx = cv.getContext("2d");

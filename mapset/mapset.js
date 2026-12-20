@@ -405,7 +405,7 @@
       state.selectedKey = first.key; state.previewFrame = 0;
       syncSelectedCard();
       updateItemPos(); updateNavButtons();
-      loadPreview(first);
+      loadPreview(first, { autoFrame: true });
     }
   }
 
@@ -456,6 +456,7 @@
         try {
           const src = await decodeThumbSource(myItem);
           if (!cv.isConnected) return;
+          if (!src) { RS.Pixels.drawText(cv, "空", "#7c8592"); return; }
           drawContain(cv, src, 80, 80, 4, 16);
           if (src._opaque === 0) RS.Pixels.drawText(cv, "空", "#7c8592");
         } catch (err) {
@@ -476,7 +477,7 @@
       const first = items[0];
       state.selectedKey = first.key; state.previewFrame = 0;
       syncSelectedCard();
-      loadPreview(first);
+      loadPreview(first, { autoFrame: true });
       updateItemPos(); updateNavButtons();
     } else syncSelectedCard();
   }
@@ -508,7 +509,7 @@
       }
     }
     updateItemPos(); updateNavButtons();
-    if (changed) loadPreview(item);
+    if (changed) loadPreview(item, { autoFrame: true });
   }
 
   function stepPreview(delta) {
@@ -552,7 +553,10 @@
       return await RS.MapSetFmt.decodeMprTileRef(RS.Files.makeRef(file, file.size), item.entry._mpr, item.tileIndex);
     }
     const model = await getObjectModel(item.entry);
-    return RS.MapSetFmt.decodeSpriteCanvas(model, 0);
+    const idx = model.repIndex != null ? model.repIndex : 0;
+    const sp = model.sprites[idx];
+    if (!sp || sp.empty) return null;
+    return RS.MapSetFmt.decodeSpriteCanvas(model, idx);
   }
 
   async function getObjectModel(entry) {
@@ -632,13 +636,14 @@
     }
   }
 
-  async function loadPreview(item) {
+  async function loadPreview(item, opts) {
+    const o = opts || {};
     const token = ++state.previewToken;
     state.previewItem = item; state.previewModel = null;
     setPreviewHeader(item);
     els.frameGroup.hidden = true; els.previewMsg.hidden = true;
     try {
-      let src, w, h, frameCount = 1, frameIndex = 0, extra = [];
+      let src = null, w = 0, h = 0, frameCount = 1, frameIndex = 0, emptyFrame = false, extra = [];
       if (item.type === "mpr") {
         const file = await ensureEntryFile(item.entry);
         src = await RS.MapSetFmt.decodeMprTileRef(RS.Files.makeRef(file, file.size), item.entry._mpr, item.tileIndex);
@@ -648,11 +653,12 @@
         const model = await getObjectModel(item.entry);
         if (token !== state.previewToken) return;
         frameCount = model.imageCount;
-        frameIndex = clamp(state.previewFrame, 0, frameCount - 1);
+        frameIndex = o.autoFrame ? (model.repIndex || 0) : clamp(state.previewFrame, 0, frameCount - 1);
         state.previewFrame = frameIndex;
         state.previewModel = model;
-        src = RS.MapSetFmt.decodeSpriteCanvas(model, frameIndex);
-        w = src.width; h = src.height;
+        const sp = model.sprites[frameIndex];
+        if (sp && sp.empty) { emptyFrame = true; w = 0; h = 0; }
+        else { src = RS.MapSetFmt.decodeSpriteCanvas(model, frameIndex); w = src.width; h = src.height; }
         extra.push(["スプライト数", fmtInt(frameCount) + " 枚"]);
         extra.push(["ANM 定義", fmtInt(model.anmCount) + " 件"]);
         extra.push(["属性", "FPS " + model.fps + (model.hasShadow ? " ・ 影あり" : "") + (model.hasOutline ? " ・ 輪郭あり" : "")]);
@@ -660,14 +666,19 @@
       if (token !== state.previewToken) return;
       els.frameGroup.hidden = frameCount <= 1;
       els.framePos.textContent = frameCount > 1 ? (frameIndex + 1) + " / " + frameCount : "1 / 1";
-      state.viewport.setContent({ source: src, width: w, height: h });
-      state.viewport.resize();
-      if (state.viewport.content && !state.viewport.userAdjusted) state.viewport.fit();
+      if (src) {
+        state.viewport.setContent({ source: src, width: w, height: h });
+        state.viewport.resize();
+        if (state.viewport.content && !state.viewport.userAdjusted) state.viewport.fit();
+      } else {
+        state.viewport.setContent(null);
+      }
       let size = item.entry.size;
       try { const f = await ensureEntryFile(item.entry); size = f.size; } catch (e) { /* ignore */ }
       if (token !== state.previewToken) return;
       renderPreviewInfo(item, w, h, frameIndex, frameCount, size, extra);
-      if (src._opaque === 0) showPreviewMsg("描画画素がありません", "透明なスプライトです");
+      if (emptyFrame) showPreviewMsg("空フレーム", "このスプライトは 0 × 0 です");
+      else if (src && src._opaque === 0) showPreviewMsg("描画画素がありません", "透明なスプライトです");
       else els.previewMsg.hidden = true;
     } catch (err) {
       if (token !== state.previewToken) return;
