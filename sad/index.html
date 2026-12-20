@@ -65,6 +65,13 @@
         <button class="rs-btn is-sm" id="btnAddPlt" type="button">.plt を追加</button>
         <button class="rs-btn is-sm is-danger" id="btnClear" type="button">クリア</button>
       </div>
+      <div class="rs-parse rs-hidden" id="parseStatus" role="status" aria-live="polite">
+        <div class="rs-parse-head">
+          <span class="rs-parse-label" id="parseLabel">解析中…</span>
+          <span class="rs-parse-sub" id="parseSub"></span>
+        </div>
+        <div class="rs-progress-bar"><div class="rs-progress-fill" id="parseFill"></div></div>
+      </div>
     </div>
     <div class="rs-filebar" id="fileBar" hidden>
       <button class="rs-btn is-sm" id="btnBackToFiles" type="button">← ファイル一覧へ</button>

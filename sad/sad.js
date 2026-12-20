@@ -7,6 +7,7 @@
   const { $, el, clear, fmtBytes, fmtInt, pad, debounce, clamp } = RS.DOM;
   const SC = RS.SadScene;
   const TW = 220, TH = 165;
+  const PARSE_CONCURRENCY = 6; // フォルダー解析の並列数 (ファイル読み込みの待ちを重ねる。表示順は入力順を維持)
   const DEFAULT_DISPLAY = { color: true, blend: true, rawBlend: false, shadow: true, layer: true, link: true, anchor: true, info: true };
   const TOGGLE_DEFS = [
     { key: "color", label: "色", title: "色レイヤー (body)" },
@@ -38,14 +39,17 @@
     attachments: {},
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
     catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
+    parseRun: null, chipSig: "", fileShown: null,
     stage: null, savedScrollY: 0
   };
+  let parseSeq = 0;
   const els = {};
   let stageCanvas, stageCtx, stageCheckerCanvas = null, dragState = null;
 
   function init() {
     ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
+     "parseStatus", "parseLabel", "parseSub", "parseFill",
      "fileBar", "btnBackToFiles", "fileBarBadges", "fileBarName", "fileBarSub", "btnEmptyAnms", "filterBar",
      "resultInfo", "grid", "emptyMsg", "pager",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
@@ -174,6 +178,38 @@
     loadEntries(entries, strict);
   }
 
+  // ---- 段階表示: フォルダー解析中に完了したファイルから一覧へ追記する ------------------------
+  function updateParseStatus(run) {
+    if (!run) return;
+    const pct = run.total ? Math.round((run.done / run.total) * 100) : 100;
+    els.parseLabel.textContent = "解析中… " + fmtInt(run.done) + " / " + fmtInt(run.total) + " ファイル";
+    const bits = [];
+    if (run.cards) bits.push(fmtInt(run.cards) + " ANM");
+    if (run.err) bits.push("失敗 " + fmtInt(run.err) + " 件");
+    els.parseSub.textContent = bits.join(" ・ ");
+    els.parseFill.style.width = pct + "%";
+    // 旧プログレスカード (ドロップ画面用・通常は非表示) も一応同期しておく
+    els.progressLabel.textContent = "解析中: " + (run.currentRel || "…");
+    els.progressSub.textContent = (run.done + 1 > run.total ? run.total : run.done) + " / " + run.total + (run.err ? "（失敗 " + run.err + "）" : "");
+    els.progressFill.style.width = pct + "%";
+  }
+  function showParseStatus(run) {
+    els.parseStatus.classList.remove("rs-hidden");
+    updateParseStatus(run);
+  }
+  function hideParseStatus() {
+    els.parseStatus.classList.add("rs-hidden");
+    els.parseFill.style.width = "0%";
+  }
+  // 解析の進捗を画面へ反映する (150〜250ms 間隔で間引き呼び出し)
+  function flushParseUI(run) {
+    if (!run || run.cancelled || state.parseRun !== run) return;
+    updateChipsLive();
+    if (!state.stage) updateParseStatus(run);
+    if (state.stage) return; // 詳細ステージ表示中は一覧 DOM に触らない
+    if (state.catalogMode === "files") syncFileCatalogLive();
+  }
+
   async function loadEntries(rawEntries, strict) {
     if (state.busy) { RS.UI.toast("読み込み中です"); return; }
     // 復号テーブル上書き (308Table.dat / 326Table.dat)
@@ -216,44 +252,84 @@
     }
 
     state.busy = true;
+    const run = {
+      id: ++parseSeq, total: list.length, done: 0, ok: 0, err: 0, cards: 0, cancelled: false,
+      nextIssue: 0, nextCommit: 0, results: new Array(list.length), currentRel: ""
+    };
+    state.parseRun = run;
     els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
-    let okFiles = 0, errFiles = 0, addedCards = 0, lastYield = performance.now();
-    for (let i = 0; i < list.length; i++) {
-      const e = list[i];
-      if (performance.now() - lastYield > 24) { await new Promise(r => setTimeout(r, 0)); lastYield = performance.now(); }
-      els.progressFill.style.width = Math.round((i / list.length) * 100) + "%";
-      els.progressLabel.textContent = "解析中: " + e.rel;
-      els.progressSub.textContent = (i + 1) + " / " + list.length + (errFiles ? "（失敗 " + errFiles + "）" : "");
-      const entry = {
-        id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: RS.Files.entryToRef(e),
-        model: null, error: null, stageRenderer: null,
-        plt: null, paletteMode: "embedded", pltBank: 0, paletteManual: false, paletteResolved: null
-      };
-      try {
-        const model = await RS.SadDispatch.load(entry.ref, e.name, state.tables, { id: entry.id, path: e.rel });
-        model.id = entry.id; model.name = e.name; model.path = e.rel; model.size = e.size; model.ref = entry.ref;
-        entry.model = model; okFiles++;
-        for (let ai = 0; ai < model.animations.length; ai++) { state.cards.push({ entry, anmIndex: ai }); addedCards++; }
-      } catch (ex) { entry.error = String(ex.message || ex); errFiles++; }
-      state.entries.push(entry);
+    // 解析開始直後から一覧 (空または既存) を出し、解析中表示を出す
+    if (!state.stage) {
+      rebuildChips();
+      if (!state.entries.length) { state.page = 1; renderCatalog(); }
+      else if (state.catalogMode === "files") syncFileCatalogLive();
+      showParseStatus(run);
     }
-    els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
+    let lastYield = performance.now(), lastFlush = lastYield;
+    // 入力順の先頭から連続して完了した分だけを state.entries へ反映する (並列でも表示順は入力順)
+    const commitReady = () => {
+      while (run.nextCommit < list.length && run.results[run.nextCommit]) {
+        if (run.cancelled || state.parseRun !== run) return;
+        const r = run.results[run.nextCommit]; run.results[run.nextCommit] = null; run.nextCommit++;
+        const entry = r.entry;
+        if (r.model) {
+          const model = r.model;
+          model.id = entry.id; model.name = entry.name; model.path = entry.rel; model.size = entry.size; model.ref = entry.ref;
+          entry.model = model; run.ok++;
+          for (let ai = 0; ai < model.animations.length; ai++) { state.cards.push({ entry, anmIndex: ai }); run.cards++; }
+        } else { entry.error = r.error; run.err++; }
+        state.entries.push(entry);
+        if (entry.model) autoPairEntryPalette(entry);
+        run.done++;
+      }
+    };
+    const runWorker = async () => {
+      while (true) {
+        if (run.cancelled || state.parseRun !== run) return;
+        const i = run.nextIssue++;
+        if (i >= list.length) return;
+        const e = list[i];
+        const entry = {
+          id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: RS.Files.entryToRef(e),
+          model: null, error: null, stageRenderer: null,
+          plt: null, paletteMode: "embedded", pltBank: 0, paletteManual: false, paletteResolved: null
+        };
+        let res;
+        try {
+          const model = await RS.SadDispatch.load(entry.ref, e.name, state.tables, { id: entry.id, path: e.rel });
+          res = { entry, model, error: null };
+        } catch (ex) { res = { entry, model: null, error: String(ex.message || ex) }; }
+        if (run.cancelled || state.parseRun !== run) return; // 解析中にクリアされた
+        run.results[i] = res;
+        run.currentRel = e.rel;
+        commitReady();
+        const now = performance.now();
+        // 最初のページが埋まるまでは短い間隔 (60ms) でカードを出し、その後は集計更新を 180ms 間隔に間引く
+        const gap = run.done < state.pageSize ? 60 : 180;
+        if (now - lastFlush >= gap || run.done === run.total) { flushParseUI(run); lastFlush = performance.now(); }
+        if (now - lastYield > 24) { await new Promise(r => setTimeout(r, 0)); lastYield = performance.now(); }
+      }
+    };
+    const workers = [];
+    for (let w = 0; w < Math.min(PARSE_CONCURRENCY, list.length); w++) workers.push(runWorker());
+    await Promise.all(workers);
+    if (run.cancelled || state.parseRun !== run) return;
+    commitReady();
+    // 完了: パレット対応を最終確定して仕上げ
+    state.parseRun = null;
     state.busy = false;
-    refreshPalettes();
-    const pltApplied = state.entries.filter(e => e.model && e.model.info.bpp === 8 && e.plt && e.paletteMode === "plt").length;
-    if (state.stage) {
-      // 詳細ステージ表示中に追加読み込みされた場合は一覧へ戻らず件数だけ更新
-      rebuildChips();
-    } else {
-      // 単一 SAD でも必ず「1 SAD = 1 カード」のファイル一覧から表示する
-      // (カードをクリックすると ANM 一覧へ。単一ファイル時は自動で ANM 一覧へ飛ばさない)
-      rebuildChips();
-      state.page = 1;
-      renderCatalog();
+    els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
+    hideParseStatus();
+    const palChanged = refreshPalettes();
+    updateChipsLive();
+    if (!state.stage && state.catalogMode === "files") {
+      if (palChanged) renderFileCatalog();
+      else syncFileCatalogLive();
     }
-    RS.UI.toast(okFiles + " ファイル / " + fmtInt(addedCards) + " ANM を追加" +
+    const pltApplied = state.entries.filter(e => e.model && e.model.info.bpp === 8 && e.plt && e.paletteMode === "plt").length;
+    RS.UI.toast(run.ok + " ファイル / " + fmtInt(run.cards) + " ANM を追加" +
       (pltRes.added ? "・外部 .plt " + pltRes.added + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") : "") +
-      (errFiles ? "（失敗 " + errFiles + " ファイル）" : ""), errFiles ? "info" : "success");
+      (run.err ? "（失敗 " + run.err + " ファイル）" : ""), run.err ? "info" : "success");
   }
 
   // =====================================================================================
@@ -317,13 +393,30 @@
     if (entry.stageRenderer) entry.stageRenderer.setPalette(pal);
   }
 
+  // 1 ファイル分のパレット自動対応付け (段階表示でファイル到着ごとに呼ぶ)
+  function autoPairEntryPalette(e) {
+    if (!e.model) return;
+    const prevPlt = e.plt;
+    e.plt = findPltFor(e);
+    if (e.plt !== prevPlt) {
+      e.paletteManual = false;
+      if (e.plt) { e.paletteMode = "plt"; e.pltBank = 0; }
+      else { e.paletteMode = "embedded"; e.pltBank = 0; }
+    }
+    if (!e.plt || e.paletteMode !== "plt") { e.paletteMode = "embedded"; e.pltBank = 0; }
+    else e.pltBank = Math.max(0, Math.min(e.plt.banks.length - 1, e.pltBank | 0));
+    applyEntryPalette(e);
+  }
+
   function refreshPalettes() {
+    let anyChanged = false;
     for (const e of state.entries) {
       if (!e.model) continue;
       const prevPlt = e.plt;
       e.plt = findPltFor(e);
       if (e.plt !== prevPlt) {
         // 新しく対応付いた (または外れた): 自動選択に戻す
+        anyChanged = true;
         e.paletteManual = false;
         if (e.plt) { e.paletteMode = "plt"; e.pltBank = 0; }
         else { e.paletteMode = "embedded"; e.pltBank = 0; }
@@ -332,6 +425,7 @@
       else e.pltBank = Math.max(0, Math.min(e.plt.banks.length - 1, e.pltBank | 0));
       applyEntryPalette(e);
     }
+    return anyChanged;
   }
 
   function setPaletteChoice(entry, mode, bank) {
@@ -409,6 +503,12 @@
   }
 
   function clearAll() {
+    // 解析中にクリアされた場合は解析をキャンセルしてから一覧を消す
+    const wasParsing = !!state.parseRun;
+    if (state.parseRun) { state.parseRun.cancelled = true; state.parseRun = null; }
+    state.busy = false;
+    hideParseStatus();
+    els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
     stopPlaybackInternal();
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
@@ -416,23 +516,23 @@
     state.store.releaseAll();
     state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
     state.catalogMode = "files"; state.activeFileId = null; state.filesPage = 1; state.filesQuery = ""; state.showEmptyAnms = false;
+    state.chipSig = ""; state.fileShown = null;
     state.attachments = {};
     state.plts = [];
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
     els.pageHead.hidden = false; els.fileBar.hidden = true; els.formatChips.hidden = false;
-    clear(els.grid); clear(els.formatChips);
+    clear(els.grid); clear(els.formatChips); clear(els.summaryStats);
+    els.resultInfo.replaceChildren();
     try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* ignore */ }
-    RS.UI.toast("一覧をクリアしました");
+    RS.UI.toast(wasParsing ? "解析を中止して一覧をクリアしました" : "一覧をクリアしました");
   }
 
   // =====================================================================================
   // catalog
   // =====================================================================================
-  function rebuildChips() {
-    const box = els.formatChips;
-    clear(box);
+  function chipData() {
     const counts = { OLD540: 0, C4: 0, ENC_V1: 0 };
     const okEntries = state.entries.filter(e => e.model);
     for (const e of okEntries) { const k = e.model.format.kind; counts[k] = (counts[k] || 0) + 1; }
@@ -442,25 +542,48 @@
     if (counts.C4) defs.push(["C4", "!C4", counts.C4]);
     if (counts.ENC_V1) defs.push(["ENC_V1", "ENC_V1", counts.ENC_V1]);
     if (errCount) defs.push(["error", "エラー", errCount]);
-    for (const [value, label, count] of defs) {
+    const pltOk = state.plts.filter(p => !p.error).length;
+    const pltApplied = state.entries.filter(e => e.model && e.model.info.bpp === 8 && e.plt && e.paletteMode === "plt").length;
+    return { defs, okCount: okEntries.length, errCount, pltOk, pltApplied };
+  }
+  function renderSummaryStats(cd) {
+    const stats = [
+      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(cd.okCount) }), " ファイル"),
+      el("span", { class: "rs-stat-sep" }),
+      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(state.cards.length) }), " ANM"),
+      el("span", { class: "rs-stat-sep" }),
+      el("span", { text: cd.errCount ? "読み込み失敗 " + cd.errCount + " 件" : "エラーなし" })
+    ];
+    if (cd.pltOk) {
+      stats.push(el("span", { class: "rs-stat-sep" }));
+      stats.push(el("span", { text: "外部 .plt " + cd.pltOk + " 件" + (cd.pltApplied ? "（適用 " + cd.pltApplied + " ファイル）" : "") }));
+    }
+    els.summaryStats.replaceChildren(...stats);
+  }
+  function rebuildChips() {
+    const box = els.formatChips;
+    clear(box);
+    const cd = chipData();
+    for (const [value, label, count] of cd.defs) {
       const b = el("button", { class: "rs-chip" + (state.filter === value ? " is-active" : ""), type: "button" }, label, el("span", { class: "rs-chip-count", text: fmtInt(count) }));
       b.addEventListener("click", () => { if (state.catalogMode !== "files") return; state.filter = value; state.page = 1; state.filesPage = 1; rebuildChips(); applyFilter(); });
       box.appendChild(b);
     }
-    const stats = [
-      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(okEntries.length) }), " ファイル"),
-      el("span", { class: "rs-stat-sep" }),
-      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(state.cards.length) }), " ANM"),
-      el("span", { class: "rs-stat-sep" }),
-      el("span", { text: errCount ? "読み込み失敗 " + errCount + " 件" : "エラーなし" })
-    ];
-    const pltOk = state.plts.filter(p => !p.error).length;
-    const pltApplied = state.entries.filter(e => e.model && e.plt && e.paletteMode === "plt" && e.model.info.bpp === 8).length;
-    if (pltOk) {
-      stats.push(el("span", { class: "rs-stat-sep" }));
-      stats.push(el("span", { text: "外部 .plt " + pltOk + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") }));
+    state.chipSig = cd.defs.map(d => d[0]).join("|");
+    renderSummaryStats(cd);
+  }
+  // 解析中のライブ更新: チップの種類が変わらない限りボタンを作り直さず件数だけ書き換える
+  function updateChipsLive() {
+    const cd = chipData();
+    const sig = cd.defs.map(d => d[0]).join("|");
+    if (sig !== state.chipSig) { rebuildChips(); return; }
+    const btns = els.formatChips.querySelectorAll(".rs-chip");
+    for (let i = 0; i < btns.length && i < cd.defs.length; i++) {
+      const cnt = btns[i].querySelector(".rs-chip-count");
+      const txt = fmtInt(cd.defs[i][2]);
+      if (cnt && cnt.textContent !== txt) cnt.textContent = txt;
     }
-    els.summaryStats.replaceChildren(...stats);
+    renderSummaryStats(cd);
   }
 
   function applyFilter() {
@@ -509,6 +632,7 @@
 
   // ---- 2 段階カタログ: ファイル一覧 (1 SAD = 1 カード) → ANM 一覧 (選択ファイル) --------------------
   function fileSearchHay(e) {
+    if (e._hay) return e._hay;
     const m = e.model;
     let hay = e.rel + " " + e.name + " " + (e.error || "");
     if (m) {
@@ -516,7 +640,8 @@
       const namesJa = names.map(n => RS.AnmNames.translate(n) || "").filter(Boolean);
       hay += " " + (m.sadName || "") + " " + names.join(" ") + " " + namesJa.join(" ") + " " + m.format.kind + " " + m.format.label;
     }
-    return hay.toLowerCase();
+    e._hay = hay.toLowerCase();
+    return e._hay;
   }
 
   function computeFileList() {
@@ -561,6 +686,74 @@
   }
 
   // レベル 1: ファイル一覧
+  function updateFileResultInfo(total, start, shownCount) {
+    els.resultInfo.replaceChildren(
+      el("span", { text: fmtInt(total) + " ファイル中 " + fmtInt(start + 1) + "–" + fmtInt(start + shownCount) + " を表示" }),
+      el("span", { text: "カードをクリックすると、そのファイルの ANM 一覧を開きます" })
+    );
+  }
+  function updateFilePager(pageCount) {
+    RS.UI.pager(els.pager, {
+      page: state.page, pageCount,
+      onChange: p => { state.page = p; state.filesPage = p; renderCatalog(); scrollToCatalogTop(); }
+    });
+  }
+  function makeFileCard(item) {
+    const e = item.entry;
+    if (item.error) {
+      const card = el("button", { class: "rs-card is-error", type: "button" },
+        el("div", { class: "rs-card-thumb" }, el("div", { class: "rs-error-mark", text: "!" })),
+        el("div", { class: "rs-card-body" },
+          el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-label", text: e.name })),
+          el("div", { class: "rs-card-file", text: e.error }),
+          el("div", { class: "rs-card-meta" }, RS.UI.formatBadge("ERROR"))));
+      card.title = e.rel + "\n" + e.error;
+      card.addEventListener("click", () => openErrorModal(e));
+      return card;
+    }
+    const m = e.model, f = m.format;
+    const rep = representativeAnmIndex(m);
+    const repAnm = m.animations[rep];
+    const nonEmpty = m.animations.filter(a => a.frameCount > 0).length;
+    const cv = el("canvas", { width: TW, height: TH });
+    const meta = el("div", { class: "rs-card-meta" }, RS.UI.formatBadge(f.kind));
+    meta.appendChild(el("span", { text: fmtInt(m.animations.length) + " ANM" }));
+    if (nonEmpty < m.animations.length) meta.appendChild(el("span", { class: "rs-card-note", text: "· 空 " + (m.animations.length - nonEmpty) }));
+    if (e.plt && e.paletteMode === "plt" && m.info.bpp === 8) meta.appendChild(el("span", { class: "rs-card-note", text: "· 外部 .plt" }));
+    const repLabel = repAnm && repAnm.frameCount > 0 ? ("#" + pad(rep, 2) + " " + cardLabel(m, rep)) : "フレームなし";
+    const dirSub = RS.Bin.dirName(e.rel);
+    const card = el("button", { class: "rs-card", type: "button" },
+      el("div", { class: "rs-card-thumb" }, cv),
+      el("div", { class: "rs-card-body" },
+        el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-label", text: e.name })),
+        el("div", { class: "rs-card-file", text: (dirSub ? dirSub + " / " : "") + (m.sadName || "—") }),
+        meta));
+    card.title = e.rel + (m.sadName ? " ・ " + m.sadName : "") + "\n代表: " + repLabel + " — " + m.animations.length + " ANM（空 " + (m.animations.length - nonEmpty) + "）\n形式: " + f.label + (f.detail ? " (" + f.detail + ")" : "");
+    card.addEventListener("click", () => enterFileView(e.id));
+    const myEntry = e;
+    state.thumbs.observe(card, async () => {
+      if (cv.dataset.done) return; cv.dataset.done = "1";
+      const mm = myEntry.model;
+      const rIdx = representativeAnmIndex(mm);
+      const aa = mm.animations[rIdx];
+      if (!aa || !aa.frameCount) { if (cv.isConnected) RS.Pixels.drawText(cv, "フレームなし"); return; }
+      try {
+        await state.store.ensure(mm);
+        if (!cv.isConnected) return;
+        const tmp = new RS.Renderer.FrameRenderer(mm);
+        if (myEntry.paletteResolved) tmp.setPalette(myEntry.paletteResolved);
+        const dir = frontDirection(aa);
+        const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, rIdx, dir);
+        const spr = SC.spriteForAnm(mm, rIdx, f0, dir);
+        const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
+        if (!cv.isConnected) return;
+        if (comp.empty) RS.Pixels.drawText(cv, "空フレーム");
+        else RS.Pixels.drawFit(cv.getContext("2d"), comp.canvas, TW, TH, { padding: 10, maxScale: 4 });
+      } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "描画エラー", "#b3261e"); }
+    });
+    return card;
+  }
+
   function renderFileCatalog() {
     state.catalogMode = "files"; state.activeFileId = null;
     els.fileBar.hidden = true;
@@ -575,81 +768,62 @@
     const items = list.slice(start, start + state.pageSize);
     state.thumbs.reset();
     clear(els.grid);
+    state.fileShown = { page: state.page, start, pageCount, items: items.slice(), listLen: list.length };
 
     if (!items.length) {
-      els.emptyMsg.textContent = state.filter === "error" ? "読み込みに失敗したファイルはありません。"
-        : (state.entries.length ? "条件に一致する SAD ファイルがありません。" : "SAD ファイルがありません。");
-      els.emptyMsg.classList.remove("rs-hidden");
-      els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
+      if (state.busy && state.parseRun) {
+        // 解析開始直後 (まだ 1 件も完了していない): 空メッセージは出さず解析中表示に任せる
+        els.emptyMsg.classList.add("rs-hidden");
+        els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
+      } else {
+        els.emptyMsg.textContent = state.filter === "error" ? "読み込みに失敗したファイルはありません。"
+          : (state.entries.length ? "条件に一致する SAD ファイルがありません。" : "SAD ファイルがありません。");
+        els.emptyMsg.classList.remove("rs-hidden");
+        els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
+      }
       RS.UI.pager(els.pager, { page: 1, pageCount: 1, onChange: () => {} });
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
-    els.resultInfo.replaceChildren(
-      el("span", { text: fmtInt(list.length) + " ファイル中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, list.length)) + " を表示" }),
-      el("span", { text: "カードをクリックすると、そのファイルの ANM 一覧を開きます" })
-    );
+    updateFileResultInfo(list.length, start, items.length);
 
     const frag = document.createDocumentFragment();
-    for (let k = 0; k < items.length; k++) {
-      const item = items[k], e = item.entry;
-      if (item.error) {
-        const card = el("button", { class: "rs-card is-error", type: "button" },
-          el("div", { class: "rs-card-thumb" }, el("div", { class: "rs-error-mark", text: "!" })),
-          el("div", { class: "rs-card-body" },
-            el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-label", text: e.name })),
-            el("div", { class: "rs-card-file", text: e.error }),
-            el("div", { class: "rs-card-meta" }, RS.UI.formatBadge("ERROR"))));
-        card.title = e.rel + "\n" + e.error;
-        card.addEventListener("click", () => openErrorModal(e));
-        frag.appendChild(card);
-        continue;
-      }
-      const m = e.model, f = m.format;
-      const rep = representativeAnmIndex(m);
-      const repAnm = m.animations[rep];
-      const nonEmpty = m.animations.filter(a => a.frameCount > 0).length;
-      const cv = el("canvas", { width: TW, height: TH });
-      const meta = el("div", { class: "rs-card-meta" }, RS.UI.formatBadge(f.kind));
-      meta.appendChild(el("span", { text: fmtInt(m.animations.length) + " ANM" }));
-      if (nonEmpty < m.animations.length) meta.appendChild(el("span", { class: "rs-card-note", text: "· 空 " + (m.animations.length - nonEmpty) }));
-      if (e.plt && e.paletteMode === "plt" && m.info.bpp === 8) meta.appendChild(el("span", { class: "rs-card-note", text: "· 外部 .plt" }));
-      const repLabel = repAnm && repAnm.frameCount > 0 ? ("#" + pad(rep, 2) + " " + cardLabel(m, rep)) : "フレームなし";
-      const dirSub = RS.Bin.dirName(e.rel);
-      const card = el("button", { class: "rs-card", type: "button" },
-        el("div", { class: "rs-card-thumb" }, cv),
-        el("div", { class: "rs-card-body" },
-          el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-label", text: e.name })),
-          el("div", { class: "rs-card-file", text: (dirSub ? dirSub + " / " : "") + (m.sadName || "—") }),
-          meta));
-      card.title = e.rel + (m.sadName ? " ・ " + m.sadName : "") + "\n代表: " + repLabel + " — " + m.animations.length + " ANM（空 " + (m.animations.length - nonEmpty) + "）\n形式: " + f.label + (f.detail ? " (" + f.detail + ")" : "");
-      card.addEventListener("click", () => enterFileView(e.id));
-      frag.appendChild(card);
-      const myEntry = e;
-      state.thumbs.observe(card, async () => {
-        if (cv.dataset.done) return; cv.dataset.done = "1";
-        const mm = myEntry.model;
-        const rIdx = representativeAnmIndex(mm);
-        const aa = mm.animations[rIdx];
-        if (!aa || !aa.frameCount) { if (cv.isConnected) RS.Pixels.drawText(cv, "フレームなし"); return; }
-        try {
-          await state.store.ensure(mm);
-          if (!cv.isConnected) return;
-          const tmp = new RS.Renderer.FrameRenderer(mm);
-          if (myEntry.paletteResolved) tmp.setPalette(myEntry.paletteResolved);
-          const dir = frontDirection(aa);
-          const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, rIdx, dir);
-          const spr = SC.spriteForAnm(mm, rIdx, f0, dir);
-          const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
-          if (!cv.isConnected) return;
-          if (comp.empty) RS.Pixels.drawText(cv, "空フレーム");
-          else RS.Pixels.drawFit(cv.getContext("2d"), comp.canvas, TW, TH, { padding: 10, maxScale: 4 });
-        } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "描画エラー", "#b3261e"); }
-      });
-    }
+    for (const item of items) frag.appendChild(makeFileCard(item));
     els.grid.appendChild(frag);
 
-    RS.UI.pager(els.pager, { page: state.page, pageCount, onChange: p => { state.page = p; state.filesPage = p; renderCatalog(); scrollToCatalogTop(); } });
+    updateFilePager(pageCount);
+  }
+
+  // 解析中の追記更新: 現在のページ / 絞り込みを保ったまま、増えたカードだけをグリッドへ追加する
+  function syncFileCatalogLive() {
+    if (state.stage || state.catalogMode !== "files" || els.catalogSection.hidden) return;
+    const list = computeFileList();
+    state.filteredFiles = list;
+    const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
+    state.page = clamp(state.page, 1, pageCount);
+    state.filesPage = state.page;
+    const start = (state.page - 1) * state.pageSize;
+    const items = list.slice(start, start + state.pageSize);
+    const shown = state.fileShown;
+    if (shown && shown.page === state.page && shown.start === start && shown.listLen === list.length && shown.pageCount === pageCount) return;
+    let prefixOk = !!(shown && shown.page === state.page && shown.start === start && shown.items.length <= items.length);
+    if (prefixOk) {
+      for (let k = 0; k < shown.items.length; k++) {
+        if (shown.items[k].entry.id !== items[k].entry.id) { prefixOk = false; break; }
+      }
+    }
+    if (!prefixOk) { renderFileCatalog(); return; }
+    const from = shown.items.length;
+    if (items.length > from) {
+      const frag = document.createDocumentFragment();
+      for (let k = from; k < items.length; k++) frag.appendChild(makeFileCard(items[k]));
+      els.grid.appendChild(frag);
+      shown.items = items.slice();
+      els.emptyMsg.classList.add("rs-hidden");
+    }
+    shown.listLen = list.length;
+    if (shown.items.length) updateFileResultInfo(list.length, start, shown.items.length);
+    if (shown.pageCount !== pageCount) { shown.pageCount = pageCount; updateFilePager(pageCount); }
   }
 
   // レベル 2: 選択ファイルの ANM 一覧
