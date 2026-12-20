@@ -40,6 +40,9 @@
         if (/^(308Table|326Table)\.dat$/i.test(e.name)) {
           item.label = "!C4 復号テーブル"; groups.sad.push(item); continue;
         }
+        if (e.ext === "plt" || /\.plt$/i.test(e.name)) {
+          item.label = "外部パレット (.plt)"; groups.sad.push(item); continue;
+        }
         const head = new Uint8Array(await e.file.slice(0, Math.min(64, e.size)).arrayBuffer());
         const sn = RS.Sniff.detectHead(head, e.size, e.name);
         if (sn.kind === "OLD540" || sn.kind === "C4" || sn.kind === "ENC_V1") { item.label = sn.label; groups.sad.push(item); }

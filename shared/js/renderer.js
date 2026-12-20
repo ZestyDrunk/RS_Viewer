@@ -45,12 +45,26 @@ RS.Renderer = (() => {
       this.layers = new LRU(64);
       this.composed = new LRU(12);
       this._pal = null;
+      this.paletteOverride = null;
+    }
+
+    // 外部 .plt パレット (256 色の RGB555 配列) を適用する。null で SAD 埋め込みパレットに戻す。
+    setPalette(palette) {
+      const next = (palette && palette.length) ? palette : null;
+      if (next === this.paletteOverride) return;
+      this.paletteOverride = next;
+      this._pal = null;
+      this.layers.clear();
+      this.composed.clear();
     }
 
     _is16() { const b = this.model.info.bpp; return b === 16 || b === 0x10; }
     _unit() { return this._is16() ? 2 : 1; }
     _bpp() { return this._is16() ? 16 : 8; }
-    _pal32() { if (!this._pal) this._pal = RS.Pixels.palette32(this.model.palette); return this._pal; }
+    _pal32() {
+      if (!this._pal) this._pal = RS.Pixels.palette32(this.paletteOverride || this.model.palette);
+      return this._pal;
+    }
     _ready() {
       const m = this.model;
       if (!m.view || !m.u8) throw new Error("ファイルデータが読み込まれていません");

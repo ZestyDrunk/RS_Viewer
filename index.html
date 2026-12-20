@@ -56,7 +56,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
       </div>
       <div class="rs-drop-title">ファイルをドロップして、形式を自動判定</div>
-      <div class="rs-drop-desc">SAD / SD / SMI / RAWASST(.asset) / 画像（TGA・PNG 等）を先頭バイトで判定し、対応するビューアへそのまま引き継ぎます。<b>1 件だけなら自動で対応ビューアが開きます</b>（複数件は判定結果から選んで開けます）。</div>
+      <div class="rs-drop-desc">SAD（外部パレット .plt 含む）/ SD / SMI / RAWASST(.asset) / 画像（TGA・PNG 等）を先頭バイトで判定し、対応するビューアへそのまま引き継ぎます。<b>1 件だけなら自動で対応ビューアが開きます</b>（複数件は判定結果から選んで開けます）。</div>
       <div class="rs-drop-actions">
         <button class="rs-btn is-primary is-lg" id="btnPick" type="button">ファイルを選ぶ</button>
       </div>
@@ -79,6 +79,7 @@
           <li>旧540（平文）／ !C4 v0x65・0x66・0x68・0x69・新レイアウト（flag 0x100, blend 層）</li>
           <li>ENC_V1（<code>RS_SAD_ENC_V1</code>・XTEA-CTR → 旧540）</li>
           <li>ANM 名（末尾メタデータ）・LINK・PutMethod・ReleasePos・標準番号の参考</li>
+          <li>同名の外部パレット <code>.plt</code> を自動適用（バンク切替・後から追加も可）</li>
           <li>追加SADの重ね合わせ（武器・盾・効果など／閲覧用）</li>
         </ul>
         <span class="portal-format-go">SAD ビューアを開く →</span>

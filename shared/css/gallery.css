@@ -188,6 +188,9 @@
 .rs-kv-list dt { color: var(--ink-3); white-space: nowrap; }
 .rs-kv-list dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
 .rs-kv-list dd .rs-badge { margin-right: 4px; }
+.rs-pal-row { min-width: 0; }
+.rs-pal-select { width: 100%; height: 32px; padding: 3px 8px; font-size: 12.5px; }
+.rs-kv-list dd .rs-info-note .rs-btn { margin-left: 4px; vertical-align: middle; }
 .rs-info-note { margin-top: 8px; padding: 7px 9px; border-radius: 9px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; line-height: 1.55; }
 .rs-info-note.is-warn { background: var(--amber-soft); color: #71490a; }
 .rs-pill-view { display: inline-block; font-size: 10px; font-weight: 700; color: var(--ink-3); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; line-height: 1.6; vertical-align: 1px; }

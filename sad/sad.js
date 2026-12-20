@@ -33,6 +33,7 @@
     store: new RS.BufferStore(384 * 1024 * 1024), thumbs: null, busy: false, nextId: 1,
     view: { display: loadDisplay(), bg: "checker", hints: loadHints() },
     attachments: {},
+    plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
     stage: null, savedScrollY: 0
   };
   const els = {};
@@ -40,7 +41,7 @@
 
   function init() {
     ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
-     "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
+     "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "resultInfo", "grid", "emptyMsg", "pager",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
@@ -54,6 +55,7 @@
     els.btnPickFolder.addEventListener("click", () => pick(true));
     els.btnAdd.addEventListener("click", () => pick(false));
     els.btnAddFolder.addEventListener("click", () => pick(true));
+    els.btnAddPlt.addEventListener("click", pickPlt);
     els.btnClear.addEventListener("click", clearAll);
     els.searchInput.addEventListener("input", debounce(() => { state.query = els.searchInput.value; state.page = 1; applyFilter(); }, 140));
     els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 48; state.page = 1; renderCatalog(); });
@@ -135,8 +137,15 @@
   // loading
   // =====================================================================================
   function pick(folder) {
-    const opts = folder ? { directory: true } : { accept: ".sad,.sad1,.sad2,.dat", multiple: true };
+    const opts = folder ? { directory: true } : { accept: ".sad,.sad1,.sad2,.plt,.dat", multiple: true };
     RS.UI.pickFiles(opts).then(files => { if (files.length) loadEntries(RS.Files.fromFileList(files), folder); });
+  }
+
+  // 外部パレット (.plt) だけを追加する (単体 SAD を開いた後に色を合わせる用)
+  function pickPlt() {
+    RS.UI.pickFiles({ accept: ".plt", multiple: true }).then(files => {
+      if (files.length) loadEntries(RS.Files.fromFileList(files), false);
+    });
   }
 
   async function handleDrop(dt) {
@@ -158,12 +167,25 @@
         else if (/^326/i.test(te.name) && buf.length >= 326) { state.tables.t326 = buf.slice(0, 326); tableChanged = true; }
       } catch (e) { /* ignore */ }
     }
-    let list = rawEntries.filter(e => tableEntries.indexOf(e) < 0);
+    let rest = rawEntries.filter(e => tableEntries.indexOf(e) < 0);
+    // 外部パレット (.plt): SAD と同じ名前なら自動で対応付ける
+    const pltEntries = rest.filter(e => e.ext === "plt");
+    rest = rest.filter(e => e.ext !== "plt");
+    let pltRes = { added: 0, failed: 0, firstError: "" };
+    if (pltEntries.length) {
+      pltRes = await addPltEntries(pltEntries);
+      if (pltRes.failed && pltRes.firstError) RS.UI.toast("一部の .plt を読み込めません: " + pltRes.firstError, "error", 3600);
+    }
+    let list = rest;
     if (strict) list = list.filter(e => e.ext === "sad" || e.ext === "sad1" || e.ext === "sad2");
     const seen = new Set(state.entries.map(e => e.rel + "|" + e.size));
     list = list.filter(e => { const k = e.rel + "|" + e.size; if (seen.has(k)) return false; seen.add(k); return true; });
     if (!list.length) {
-      if (tableChanged) RS.UI.toast("復号テーブルを更新しました");
+      if (pltRes.added || pltRes.failed) {
+        refreshPalettes();
+        afterPaletteRefresh();
+        RS.UI.toast("外部パレット .plt を " + pltRes.added + " 件読み込みました" + (pltRes.failed ? "（失敗 " + pltRes.failed + " 件）" : "") + "。同名の SAD を開くと自動で適用されます", pltRes.failed ? "info" : "success", 3600);
+      } else if (tableChanged) RS.UI.toast("復号テーブルを更新しました");
       else RS.UI.toast(strict ? ".sad / .sad1 / .sad2 ファイルが見つかりません" : "読み込めるファイルがありません");
       return;
     }
@@ -179,7 +201,11 @@
       els.progressFill.style.width = Math.round((i / list.length) * 100) + "%";
       els.progressLabel.textContent = "解析中: " + e.rel;
       els.progressSub.textContent = (i + 1) + " / " + list.length + (errFiles ? "（失敗 " + errFiles + "）" : "");
-      const entry = { id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: RS.Files.entryToRef(e), model: null, error: null, stageRenderer: null };
+      const entry = {
+        id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: RS.Files.entryToRef(e),
+        model: null, error: null, stageRenderer: null,
+        plt: null, paletteMode: "embedded", pltBank: 0, paletteManual: false, paletteResolved: null
+      };
       try {
         const model = await RS.SadDispatch.load(entry.ref, e.name, state.tables, { id: entry.id, path: e.rel });
         model.id = entry.id; model.name = e.name; model.path = e.rel; model.size = e.size; model.ref = entry.ref;
@@ -190,9 +216,113 @@
     }
     els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
     state.busy = false;
+    refreshPalettes();
+    const pltApplied = state.entries.filter(e => e.model && e.model.info.bpp === 8 && e.plt && e.paletteMode === "plt").length;
     rebuildChips();
     applyFilter();
-    RS.UI.toast(okFiles + " ファイル / " + fmtInt(addedCards) + " ANM を追加" + (errFiles ? "（失敗 " + errFiles + " ファイル）" : ""), errFiles ? "info" : "success");
+    RS.UI.toast(okFiles + " ファイル / " + fmtInt(addedCards) + " ANM を追加" +
+      (pltRes.added ? "・外部 .plt " + pltRes.added + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") : "") +
+      (errFiles ? "（失敗 " + errFiles + " ファイル）" : ""), errFiles ? "info" : "success");
+  }
+
+  // =====================================================================================
+  // 外部パレット (.plt)
+  //   - ファイル名 (拡張子を除く) が一致する SAD に対応付ける。同ディレクトリ優先。
+  //   - 対応付いたら外部パレット バンク 1 を自動適用 (ステージの「パレット」で内蔵 / 各バンクへ切替可)
+  // =====================================================================================
+  async function addPltEntries(entries) {
+    let added = 0, failed = 0, firstError = "";
+    for (const e of entries) {
+      await new Promise(r => setTimeout(r, 0));
+      const rel = e.rel || e.path || e.name;
+      if (state.plts.some(p => p.rel === rel && p.name === e.name)) continue; // 重複
+      const base = RS.Bin.stripExt(e.name).toLowerCase();
+      const item = { id: state.nextPltId++, name: e.name, rel, basename: base, banks: null, bankCount: 0, layout: "", label: "", headerCount: null, size: e.size, error: null };
+      try {
+        const buf = await e.file.arrayBuffer();
+        const plt = RS.Formats.Plt.parse(buf, rel);
+        item.banks = plt.banks; item.bankCount = plt.bankCount; item.layout = plt.layout; item.label = plt.label;
+        item.headerCount = plt.headerCount; item.size = plt.size;
+        added++;
+      } catch (ex) {
+        item.error = String(ex.message || ex); failed++;
+        if (!firstError) firstError = e.name + ": " + item.error;
+      }
+      state.plts.push(item);
+    }
+    return { added, failed, firstError };
+  }
+
+  function findPltFor(entry) {
+    if (!entry.model || entry.model.info.bpp !== 8) return null;
+    const base = RS.Bin.stripExt(entry.name).toLowerCase();
+    const dir = RS.Bin.dirName(entry.rel).toLowerCase();
+    const cands = state.plts.filter(p => !p.error && p.banks && p.banks.length && p.basename === base);
+    if (!cands.length) return null;
+    const same = cands.find(p => RS.Bin.dirName(p.rel).toLowerCase() === dir);
+    if (same) return same;
+    if (cands.length !== 1) return null;
+    // ディレクトリ不明で同名 .plt が 1 件: 同名 SAD も 1 件のときだけ自動対応付け
+    const sameNameSads = state.entries.filter(e => e.model && RS.Bin.stripExt(e.name).toLowerCase() === base);
+    if (sameNameSads.length > 1) return null;
+    return cands[0];
+  }
+
+  function applyEntryPalette(entry) {
+    const m = entry.model;
+    if (!m) { entry.paletteResolved = null; return; }
+    if (m.info.bpp !== 8) {
+      entry.paletteResolved = null;
+      if (entry.stageRenderer) entry.stageRenderer.setPalette(null);
+      return;
+    }
+    let pal = null;
+    if (entry.plt && entry.paletteMode === "plt") {
+      const banks = entry.plt.banks || [];
+      const bi = Math.max(0, Math.min(banks.length - 1, entry.pltBank | 0));
+      if (banks[bi]) pal = banks[bi];
+    }
+    entry.paletteResolved = pal;
+    if (entry.stageRenderer) entry.stageRenderer.setPalette(pal);
+  }
+
+  function refreshPalettes() {
+    for (const e of state.entries) {
+      if (!e.model) continue;
+      const prevPlt = e.plt;
+      e.plt = findPltFor(e);
+      if (e.plt !== prevPlt) {
+        // 新しく対応付いた (または外れた): 自動選択に戻す
+        e.paletteManual = false;
+        if (e.plt) { e.paletteMode = "plt"; e.pltBank = 0; }
+        else { e.paletteMode = "embedded"; e.pltBank = 0; }
+      }
+      if (!e.plt || e.paletteMode !== "plt") { e.paletteMode = "embedded"; e.pltBank = 0; }
+      else e.pltBank = Math.max(0, Math.min(e.plt.banks.length - 1, e.pltBank | 0));
+      applyEntryPalette(e);
+    }
+  }
+
+  function setPaletteChoice(entry, mode, bank) {
+    entry.paletteManual = true;
+    if (mode !== "plt" || !entry.plt) { entry.paletteMode = "embedded"; entry.pltBank = 0; }
+    else {
+      entry.paletteMode = "plt";
+      entry.pltBank = Math.max(0, Math.min(entry.plt.banks.length - 1, bank | 0));
+    }
+    applyEntryPalette(entry);
+  }
+
+  // .plt 追加後などに、表示中の一覧 / ステージへ反映する
+  function afterPaletteRefresh() {
+    rebuildChips();
+    const st = state.stage;
+    if (st) {
+      applyEntryPalette(st.entry);
+      applyStageChange(st, { fit: false, rebuildFilm: true });
+    } else if (state.entries.length) {
+      renderCatalog();
+    }
   }
 
   function clearAll() {
@@ -203,6 +333,7 @@
     state.store.releaseAll();
     state.entries = []; state.cards = []; state.filtered = []; state.filter = "all"; state.query = ""; state.page = 1;
     state.attachments = {};
+    state.plts = [];
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
@@ -231,13 +362,20 @@
       b.addEventListener("click", () => { state.filter = value; state.page = 1; rebuildChips(); applyFilter(); });
       box.appendChild(b);
     }
-    els.summaryStats.replaceChildren(
+    const stats = [
       el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(okEntries) }), " ファイル"),
       el("span", { class: "rs-stat-sep" }),
       el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(state.cards.length) }), " ANM"),
       el("span", { class: "rs-stat-sep" }),
       el("span", { text: errCount ? "読み込み失敗 " + errCount + " 件" : "エラーなし" })
-    );
+    ];
+    const pltOk = state.plts.filter(p => !p.error).length;
+    const pltApplied = state.entries.filter(e => e.model && e.plt && e.paletteMode === "plt" && e.model.info.bpp === 8).length;
+    if (pltOk) {
+      stats.push(el("span", { class: "rs-stat-sep" }));
+      stats.push(el("span", { text: "外部 .plt " + pltOk + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") }));
+    }
+    els.summaryStats.replaceChildren(...stats);
   }
 
   function errorMatches(e, tokens) {
@@ -347,6 +485,7 @@
           await state.store.ensure(mm);
           if (!cv.isConnected) return;
           const tmp = new RS.Renderer.FrameRenderer(mm);
+          if (myItem.entry.paletteResolved) tmp.setPalette(myItem.entry.paletteResolved);
           const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, myItem.anmIndex, 0);
           const spr = SC.spriteForAnm(mm, myItem.anmIndex, f0, 0);
           const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
@@ -407,6 +546,7 @@
 
     els.pageHead.hidden = true; els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
     const renderer = e.stageRenderer || (e.stageRenderer = new RS.Renderer.FrameRenderer(m));
+    applyEntryPalette(e); // 新規作成した renderer にも外部 .plt パレットを反映
     const startFrame = m.info.imageMode === "raw" ? 0 : firstVisibleFrame(m, renderer, card.anmIndex, 0);
     const st = {
       card, cardPos: filteredPos, entry: e, model: m, anmIndex: card.anmIndex, dir: 0, frame: startFrame,
@@ -600,19 +740,27 @@
       if (a.id === st.entry.id) continue;
       const e = state.entries.find(x => x.id === a.id);
       if (!e || !e.model) continue;
-      if (!e.stageRenderer) e.stageRenderer = new RS.Renderer.FrameRenderer(e.model);
+      if (!e.stageRenderer) { e.stageRenderer = new RS.Renderer.FrameRenderer(e.model); applyEntryPalette(e); }
       out[slot] = { model: e.model, renderer: e.stageRenderer, visible: a.visible !== false, entry: e };
       any = true;
     }
     return any ? out : null;
   }
 
+  function paletteSig(e) {
+    if (!e || !e.model || e.model.info.bpp !== 8) return "np";
+    return (e.plt && e.paletteMode === "plt") ? ("p" + e.plt.id + ":" + e.pltBank) : "emb";
+  }
+
   function sceneKey(st) {
     const d = state.view.display;
-    let k = st.anmIndex + "|" + st.dir + "|" + st.frame + "|" + (d.color ? 1 : 0) + (d.blend ? 1 : 0) + (d.rawBlend ? 1 : 0) + (d.shadow ? 1 : 0) + (d.layer ? 1 : 0) + (d.link ? 1 : 0);
+    let k = st.anmIndex + "|" + st.dir + "|" + st.frame + "|" + (d.color ? 1 : 0) + (d.blend ? 1 : 0) + (d.rawBlend ? 1 : 0) + (d.shadow ? 1 : 0) + (d.layer ? 1 : 0) + (d.link ? 1 : 0) + "|pal:" + paletteSig(st.entry);
     for (const slot of SC.ATTACHMENT_KEYS) {
       const a = state.attachments[slot];
-      if (a && a.id && a.id !== st.entry.id) k += "|" + slot + ":" + a.id + ":" + (a.visible !== false ? 1 : 0);
+      if (a && a.id && a.id !== st.entry.id) {
+        const ae = state.entries.find(x => x.id === a.id);
+        k += "|" + slot + ":" + a.id + ":" + (a.visible !== false ? 1 : 0) + ":" + (ae ? paletteSig(ae) : "");
+      }
     }
     return k;
   }
@@ -829,6 +977,38 @@
       filePairs.push(["バージョン", "旧540" + (info.bHalf ? " (bHalf=1)" : "")]);
     }
     filePairs.push(["BPP", info.bpp + "bpp" + (info.rawBppNote ? "（" + info.rawBppNote + "）" : "")]);
+
+    // ---- パレット (8bpp): 内蔵 / 外部 .plt バンク切替
+    let paletteNode = "—（16bpp はパレット不使用）";
+    let pltNote = null;
+    if (info.bpp === 8) {
+      paletteNode = el("div", { class: "rs-pal-row" });
+      const sel = el("select", { class: "rs-select rs-pal-select", attrs: { "aria-label": "パレット" } });
+      sel.appendChild(el("option", { value: "embedded", text: "内蔵パレット（SAD 埋め込み）" }));
+      if (e.plt) {
+        for (let bi = 0; bi < e.plt.bankCount; bi++) {
+          sel.appendChild(el("option", {
+            value: "plt:" + bi,
+            text: e.plt.bankCount === 1 ? "外部 .plt（" + e.plt.name + "）" : "外部 .plt バンク " + (bi + 1) + " / " + e.plt.bankCount
+          }));
+        }
+        sel.value = e.paletteMode === "plt" ? "plt:" + e.pltBank : "embedded";
+      } else sel.value = "embedded";
+      sel.addEventListener("change", () => {
+        const v = sel.value;
+        if (v === "embedded") setPaletteChoice(e, "embedded", 0);
+        else setPaletteChoice(e, "plt", parseInt(v.split(":")[1], 10) || 0);
+        const cur = state.stage; if (cur && cur.entry === e) applyStageChange(cur, { fit: false, rebuildFilm: true });
+      });
+      paletteNode.appendChild(sel);
+      if (e.plt) {
+        pltNote = el("div", { class: "rs-info-note", text: "外部パレット: " + e.plt.name + "（" + e.plt.label + "）。" + (e.plt.bankCount > 1 ? "バンクを切り替えると染色バリエーションを確認できます。" : "") });
+      } else {
+        pltNote = el("div", { class: "rs-info-note is-warn" }, "外部パレット (.plt) は未読込です。同じ名前の .plt をドロップするか、右のボタンで追加すると色を合わせられます。 ");
+        pltNote.appendChild(el("button", { class: "rs-btn is-sm", type: "button", text: ".plt を追加", on: { click: pickPlt } }));
+      }
+    }
+    filePairs.push(["パレット", paletteNode]);
     filePairs.push(["画像数 / ANM 数", fmtInt(info.imageCount) + " / " + fmtInt(info.anmCount)]);
     const layerNames = ["色"];
     if (info.hasBlend) layerNames.push("半透明");
@@ -841,6 +1021,7 @@
     if (m.tailAccepted !== undefined) filePairs.push(["末尾メタデータ", m.tailAccepted ? "ANM 名を読込済み" : "なし（ファイル名で補完）"]);
     if (info.parseWarning) filePairs.push(["読込メモ", info.parseWarning + "（以降の ANM は空として表示）"]);
     const fileCard = infoCard("ファイル情報", null, kvList(filePairs));
+    if (pltNote) fileCard.appendChild(pltNote);
     if (info.parseWarning) fileCard.appendChild(el("div", { class: "rs-info-note is-warn", text: "一部の ANM レコードが破損しているため、該当以降を空 ANM として読み込みました（ファイル自体は変更していません）。" }));
     els.stageInfo.appendChild(fileCard);
 
