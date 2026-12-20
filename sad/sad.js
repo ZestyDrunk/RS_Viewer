@@ -1,5 +1,5 @@
 /* RS_Viewer — SAD ビューア ページロジック
-   一覧: 2 段階 (1 SAD = 1 カードのファイル一覧 → 選択ファイルの ANM 一覧。空 ANM は既定で非表示)
+   一覧: 1 SAD = 1 カードのファイル一覧。カードクリックで詳細ステージを直接開く (ANM はステージ内の項目行で切替)
    詳細ステージ: 大きなキャンバス + ボタンバー + フレームフィルムストリップ + 情報カード
    キーボードショートカットは一切使用しない (ボタン + クリック操作のみ)。 */
 (() => {
@@ -40,7 +40,7 @@
     view: { display: loadDisplay(), bg: "checker", hints: loadHints(), speed: loadSpeed() },
     attachments: [], attachFileId: null, attachPt: false, attachInfo: null, attachReeval: false,
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
-    catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
+    filesPage: 1, filesQuery: "", filteredFiles: [],
     parseRun: null, chipSig: "", fileShown: null,
     stage: null, savedScrollY: 0, preferredDir: null // ユーザーが選んだ向き (方向数が少ない ANM でも保持して次へ復元)
   };
@@ -56,7 +56,7 @@
      "folderQueuePanel", "folderQueueSub", "folderQueueList", "folderQueueHint", "btnQueueAdd", "btnQueueLoad", "btnQueueCancel",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "parseStatus", "parseLabel", "parseSub", "parseFill",
-     "fileBar", "btnBackToFiles", "fileBarBadges", "fileBarName", "fileBarSub", "btnEmptyAnms", "filterBar",
+     "filterBar",
      "bodyFilter", "seriesChips", "jobSelect", "bodyTagStats",
      "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
@@ -78,19 +78,15 @@
     els.btnAddPlt.addEventListener("click", pickPlt);
     els.btnClear.addEventListener("click", clearAll);
     els.searchInput.addEventListener("input", debounce(() => {
-      // ファイル一覧 ⇄ ANM 一覧の切替直後に古い入力が遅れて適用されないようにする
       if (els.searchInput.value === state.query) return;
       state.query = els.searchInput.value; state.page = 1; applyFilter();
     }, 140));
-    els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 48; state.page = 1; if (state.catalogMode === "files") state.filesPage = 1; renderCatalog(); });
+    els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 48; state.page = 1; state.filesPage = 1; renderCatalog(); });
     els.jobSelect.addEventListener("change", () => {
       state.jobFilter = els.jobSelect.value === "all" ? "all" : parseInt(els.jobSelect.value, 10);
       if (!Number.isFinite(state.jobFilter)) state.jobFilter = "all";
-      if (state.catalogMode !== "files") return;
       applyFilter();
     });
-    els.btnBackToFiles.addEventListener("click", requestBackToFiles);
-    els.btnEmptyAnms.addEventListener("click", () => { state.showEmptyAnms = !state.showEmptyAnms; state.page = 1; renderCatalog(); });
     els.btnSavePng.addEventListener("click", () => openSaveDialog("png"));
     els.btnSaveZip.addEventListener("click", () => openSaveDialog("zip"));
     els.btnSaveGif.addEventListener("click", () => openSaveDialog("gif"));
@@ -336,7 +332,7 @@
     updateChipsLive();
     if (!state.stage) updateParseStatus(run);
     if (state.stage) return; // 詳細ステージ表示中は一覧 DOM に触らない
-    if (state.catalogMode === "files") syncFileCatalogLive();
+    syncFileCatalogLive();
   }
 
   async function loadEntries(rawEntries, strict, token) {
@@ -427,7 +423,6 @@
     if (!state.entries.length) {
       state.filter = "all"; state.query = ""; state.filesQuery = ""; state.page = 1; state.filesPage = 1;
       state.seriesFilter = "all"; state.jobFilter = "all"; state.bodyChipNamesSig = "";
-      state.catalogMode = "files"; state.activeFileId = null; state.showEmptyAnms = false;
       els.searchInput.value = "";
     }
 
@@ -440,7 +435,7 @@
     if (!state.stage) {
       rebuildChips();
       if (!state.entries.length) { state.page = 1; renderCatalog(); }
-      else if (state.catalogMode === "files") syncFileCatalogLive();
+      else syncFileCatalogLive();
       showParseStatus(run);
     }
     let lastYield = performance.now(), lastFlush = lastYield;
@@ -507,7 +502,7 @@
     const palChanged = refreshPalettes();
     updateChipsLive();
     if (state.attachFileId != null) state.attachReeval = true; // ファイルが増えたので、次のステージ表示で衣装パーツの自動選択を再評価する
-    if (!state.stage && state.catalogMode === "files") {
+    if (!state.stage) {
       if (palChanged) renderFileCatalog();
       else syncFileCatalogLive();
     }
@@ -747,14 +742,14 @@
     state.store.releaseAll();
     state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
     state.seriesFilter = "all"; state.jobFilter = "all"; state.bodyChipNamesSig = "";
-    state.catalogMode = "files"; state.activeFileId = null; state.filesPage = 1; state.filesQuery = ""; state.showEmptyAnms = false;
+    state.filesPage = 1; state.filesQuery = "";
     state.chipSig = ""; state.fileShown = null;
     state.attachments = []; state.attachFileId = null; state.attachPt = false; state.attachInfo = null; state.attachReeval = false;
     state.plts = [];
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
-    els.pageHead.hidden = false; els.fileBar.hidden = true; els.formatChips.hidden = false;
+    els.pageHead.hidden = false; els.formatChips.hidden = false;
     els.bodyFilter.hidden = true; els.jobSelect.replaceChildren(); els.jobSelect.dataset.sig = ""; els.bodyTagStats.textContent = "";
     clear(els.grid); clear(els.formatChips); clear(els.seriesChips); clear(els.summaryStats);
     els.resultInfo.replaceChildren();
@@ -799,7 +794,7 @@
     const cd = chipData();
     for (const [value, label, count] of cd.defs) {
       const b = el("button", { class: "rs-chip" + (state.filter === value ? " is-active" : ""), type: "button" }, label, el("span", { class: "rs-chip-count", text: fmtInt(count) }));
-      b.addEventListener("click", () => { if (state.catalogMode !== "files") return; state.filter = value; state.page = 1; state.filesPage = 1; rebuildChips(); applyFilter(); });
+      b.addEventListener("click", () => { state.filter = value; state.page = 1; state.filesPage = 1; rebuildChips(); applyFilter(); });
       box.appendChild(b);
     }
     state.chipSig = cd.defs.map(d => d[0]).join("|");
@@ -821,7 +816,7 @@
 
   function applyFilter() {
     state.page = 1;
-    if (state.catalogMode === "files") { state.filesQuery = state.query; state.filesPage = 1; }
+    state.filesQuery = state.query; state.filesPage = 1;
     renderCatalog();
   }
 
@@ -880,13 +875,13 @@
   }
   function updateBodyFilterUI() {
     const data = bodyFilterData();
-    const visible = state.catalogMode === "files" && data.hasCosbody && data.tagged > 0;
+    const visible = data.hasCosbody && data.tagged > 0;
     if (!visible) {
       els.bodyFilter.hidden = true;
       clear(els.seriesChips); els.jobSelect.replaceChildren(); els.jobSelect.dataset.sig = "";
       els.bodyTagStats.textContent = "";
       state.bodyChipNamesSig = "";
-      if (state.catalogMode === "files") { state.seriesFilter = "all"; state.jobFilter = "all"; }
+      state.seriesFilter = "all"; state.jobFilter = "all";
       return;
     }
     if (state.seriesFilter !== "all" && !data.seriesList.some(x => x[0] === state.seriesFilter)) state.seriesFilter = "all";
@@ -899,7 +894,6 @@
       const addChip = (value, label) => {
         const b = el("button", { class: "rs-chip", type: "button", dataset: { value } }, label, el("span", { class: "rs-chip-count" }));
         b.addEventListener("click", () => {
-          if (state.catalogMode !== "files") return;
           state.seriesFilter = value;
           applyFilter();
         });
@@ -1018,7 +1012,7 @@
     RS.UI.pager(els.pagerTop, Object.assign({}, opts, { compact: true }));
   }
 
-  // ---- 2 段階カタログ: ファイル一覧 (1 SAD = 1 カード) → ANM 一覧 (選択ファイル) --------------------
+  // ---- ファイル一覧 (1 SAD = 1 カード) → カードクリックで詳細ステージを直接開く --------------------
   function fileSearchHay(e) {
     if (e._hay) return e._hay;
     const m = e.model;
@@ -1053,38 +1047,33 @@
     return out;
   }
 
+  // ステージ内の ANM 項目行・前/次項目で使う、そのファイルの非空 ANM 一覧
   function computeAnmList(entry) {
     const m = entry.model;
-    const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const out = [];
-    let emptyCount = 0;
     for (let i = 0; i < m.animations.length; i++) {
-      const a = m.animations[i];
-      const isEmpty = !(a.frameCount > 0);
-      if (isEmpty) emptyCount++;
-      if (tokens.length) {
-        const nm = (m.animationNames && m.animationNames[i]) || "";
-        const ja = nm ? (RS.AnmNames.translate(nm) || "") : "";
-        const hay = (nm + " " + ja + " " + i + " " + pad(i, 2) + " " + pad(i, 3) + " #" + i + " anm" + i + " " + (a.sourceName || "")).toLowerCase();
-        if (!tokens.every(t => hay.indexOf(t) >= 0)) continue;
-      }
-      if (isEmpty && !state.showEmptyAnms) continue;
-      out.push({ entry, anmIndex: i, isEmpty });
+      if (!(m.animations[i].frameCount > 0)) continue;
+      out.push({ entry, anmIndex: i, isEmpty: false });
     }
-    return { list: out, emptyCount };
+    return out;
+  }
+  // 非空 ANM が 1 件も無いファイルは全 ANM を対象にする (空ステージを開けるようにする)
+  function stageCardsFor(entry) {
+    const list = computeAnmList(entry);
+    if (list.length) return list;
+    return entry.model.animations.map((a, i) => ({ entry, anmIndex: i, isEmpty: !(a.frameCount > 0) }));
   }
 
   function renderCatalog() {
     els.catalogSection.hidden = false; els.dropSection.hidden = true; els.stageSection.hidden = true;
-    if (state.catalogMode === "anms" && state.activeFileId != null) renderAnmCatalog();
-    else renderFileCatalog();
+    renderFileCatalog();
   }
 
-  // レベル 1: ファイル一覧
+  // ファイル一覧
   function updateFileResultInfo(total, start, shownCount) {
     els.resultInfo.replaceChildren(
       el("span", { text: fmtInt(total) + " ファイル中 " + fmtInt(start + 1) + "–" + fmtInt(start + shownCount) + " を表示" }),
-      el("span", { text: "カードをクリックすると、そのファイルの ANM 一覧を開きます" })
+      el("span", { text: "カードをクリックすると、そのファイルの ANM を詳細ステージで開きます" })
     );
   }
   function updateFilePager(pageCount) {
@@ -1124,7 +1113,7 @@
         el("div", { class: "rs-card-file", text: (dirSub ? dirSub + " / " : "") + (m.sadName || "—") }),
         meta));
     card.title = e.rel + (m.sadName ? " ・ " + m.sadName : "") + "\n代表: " + repLabel + " — " + m.animations.length + " ANM（空 " + (m.animations.length - nonEmpty) + "）\n形式: " + f.label + (f.detail ? " (" + f.detail + ")" : "");
-    card.addEventListener("click", () => enterFileView(e.id));
+    card.addEventListener("click", () => openFileStage(e.id));
     const myEntry = e;
     state.thumbs.observe(card, async () => {
       if (cv.dataset.done) return; cv.dataset.done = "1";
@@ -1149,8 +1138,6 @@
   }
 
   function renderFileCatalog() {
-    state.catalogMode = "files"; state.activeFileId = null;
-    els.fileBar.hidden = true;
     els.formatChips.hidden = false;
     els.searchInput.placeholder = "ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 歩き, 待機）";
     updateBodyFilterUI();
@@ -1192,7 +1179,7 @@
 
   // 解析中の追記更新: 現在のページ / 絞り込みを保ったまま、増えたカードだけをグリッドへ追加する
   function syncFileCatalogLive() {
-    if (state.stage || state.catalogMode !== "files" || els.catalogSection.hidden) return;
+    if (state.stage || els.catalogSection.hidden) return;
     updateBodyFilterUI();
     const list = computeFileList();
     state.filteredFiles = list;
@@ -1223,140 +1210,21 @@
     if (shown.pageCount !== pageCount) { shown.pageCount = pageCount; updateFilePager(pageCount); }
   }
 
-  // レベル 2: 選択ファイルの ANM 一覧
-  function renderAnmCatalog() {
-    const e = state.entries.find(x => x.id === state.activeFileId);
-    if (!e || !e.model) { showFilesLevel(); return; }
-    const m = e.model, f = m.format;
-    els.fileBar.hidden = false;
-    clear(els.fileBarBadges);
-    els.fileBarBadges.appendChild(RS.UI.formatBadge(f.kind));
-    if (f.newLayout) els.fileBarBadges.appendChild(RS.UI.badgeEl("新レイアウト", "b540"));
-    if (e.plt && e.paletteMode === "plt" && m.info.bpp === 8) els.fileBarBadges.appendChild(RS.UI.badgeEl("外部 .plt", "basset"));
-    els.fileBarName.textContent = e.name;
-    els.fileBarSub.textContent = [RS.Bin.dirName(e.rel), m.sadName, "ANM " + m.animations.length].filter(Boolean).join(" ・ ");
-    const emptyTotal = m.animations.filter(a => !(a.frameCount > 0)).length;
-    els.btnEmptyAnms.hidden = emptyTotal === 0;
-    els.btnEmptyAnms.textContent = "空の ANM を表示 (" + emptyTotal + ")";
-    els.btnEmptyAnms.setAttribute("aria-pressed", state.showEmptyAnms ? "true" : "false");
-    els.formatChips.hidden = true;
-    els.bodyFilter.hidden = true;
-    els.searchInput.placeholder = "ANM 名・番号で絞り込み（例: 歩き, 待機, 攻撃, 2, #3）";
-
-    const comp = computeAnmList(e);
-    const list = comp.list, emptyCount = comp.emptyCount;
-    state.filtered = list;
-    const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
-    state.page = clamp(state.page, 1, pageCount);
-    const start = (state.page - 1) * state.pageSize;
-    const items = list.slice(start, start + state.pageSize);
-    state.thumbs.reset();
-    clear(els.grid);
-
-    if (!items.length) {
-      els.emptyMsg.textContent = m.animations.length === 0 ? "このファイルには ANM がありません。"
-        : (state.query.trim() ? "条件に一致する ANM がありません。" : "表示できる ANM がありません。「空の ANM を表示」で空 ANM を表示できます。");
-      els.emptyMsg.classList.remove("rs-hidden");
-      els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
-      updatePagers({ page: 1, pageCount: 1, onChange: () => {} });
-      return;
-    }
-    els.emptyMsg.classList.add("rs-hidden");
-    const rightText = "全 " + m.animations.length + " ANM" + (emptyCount && !state.showEmptyAnms ? "（空 " + emptyCount + " 件は非表示）" : "") + " ・ カードをクリックすると詳細ステージ";
-    els.resultInfo.replaceChildren(
-      el("span", { text: fmtInt(list.length) + " 件中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, list.length)) + " を表示" }),
-      el("span", { text: rightText })
-    );
-
-    const frag = document.createDocumentFragment();
-    for (let k = 0; k < items.length; k++) {
-      const item = items[k], anm = m.animations[item.anmIndex];
-      const nameInfo = anmNameInfo(m, item.anmIndex);
-      const primaryName = nameInfo.ja || nameInfo.nm || ("ANM " + item.anmIndex);
-      const cv = el("canvas", { width: TW, height: TH });
-      const meta = el("div", { class: "rs-card-meta" }, RS.UI.formatBadge(f.kind));
-      if (anm.frameCount > 0) meta.append(el("span", { text: anm.frameCount + "F" }), el("span", { text: anm.directCount + "方向" }));
-      else meta.append(el("span", { class: "rs-card-note", text: "空 (0F)" }));
-      if (anm.linkAnm !== 0xFFFF && SC.validLink(anm.linkAnm, m)) meta.appendChild(el("span", { class: "rs-card-note", text: "· LINK" }));
-      const titleRow = el("div", { class: "rs-card-title" },
-        el("span", { class: "rs-card-idx", text: "#" + pad(item.anmIndex, 2) }),
-        el("span", { class: "rs-card-label", text: primaryName }));
-      if (nameInfo.ja) titleRow.appendChild(el("span", { class: "rs-card-label-orig", text: nameInfo.nm }));
-      const card = el("button", { class: "rs-card", type: "button" },
-        el("div", { class: "rs-card-thumb" }, cv),
-        el("div", { class: "rs-card-body" },
-          titleRow,
-          el("div", { class: "rs-card-file", text: e.rel }),
-          meta));
-      card.title = e.rel + "\n#" + item.anmIndex + " " + (anmDisplayName(m, item.anmIndex) || "(ANM 名なし)") + " — " + anm.frameCount + "F / " + anm.directCount + "方向";
-      const absPos = start + k;
-      card.addEventListener("click", () => openStage(absPos));
-      frag.appendChild(card);
-      const myItem = item;
-      state.thumbs.observe(card, async () => {
-        if (cv.dataset.done) return; cv.dataset.done = "1";
-        const mm = myItem.entry.model, aa = mm.animations[myItem.anmIndex];
-        if (!aa.frameCount) { if (cv.isConnected) RS.Pixels.drawText(cv, "フレームなし"); return; }
-        try {
-          await state.store.ensure(mm);
-          if (!cv.isConnected) return;
-          const tmp = new RS.Renderer.FrameRenderer(mm);
-          if (myItem.entry.paletteResolved) tmp.setPalette(myItem.entry.paletteResolved);
-          const dir = frontDirection(aa);
-          const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, myItem.anmIndex, dir);
-          const comp = composeThumbCanvas(mm, tmp, myItem.anmIndex, dir, f0);
-          if (!cv.isConnected) return;
-          if (!comp) RS.Pixels.drawText(cv, "空フレーム");
-          else RS.Pixels.drawFit(cv.getContext("2d"), comp.canvas, TW, TH, { padding: 10, maxScale: 4 });
-        } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "描画エラー", "#b3261e"); }
-      });
-    }
-    els.grid.appendChild(frag);
-
-    updatePagers({ page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); scrollToCatalogTop(); } });
-  }
-
-  // ---- レベル切替 ---------------------------------------------------------------------
-  function showFilesLevel() {
-    state.catalogMode = "files"; state.activeFileId = null;
-    state.query = state.filesQuery || ""; els.searchInput.value = state.query;
-    state.page = state.filesPage || 1;
-    rebuildChips();
-    renderCatalog();
-  }
-
-  function showAnmsLevel(fileId, opts) {
+  // ---- ファイル一覧 ⇄ 詳細ステージ ------------------------------------------------------
+  // ファイルカードのクリック: 先頭の非空 ANM を詳細ステージで直接開く
+  function openFileStage(fileId, anmIndex) {
     const e = state.entries.find(x => x.id === fileId);
-    if (!e || !e.model) { showFilesLevel(); return; }
-    const o = opts || {};
-    const wasSame = state.catalogMode === "anms" && state.activeFileId === fileId;
-    if (!(wasSame && o.keepQuery)) {
-      state.query = ""; els.searchInput.value = "";
-      state.page = 1;
-      state.showEmptyAnms = false;
-      // フレームのある ANM が 1 つも無いファイルは空 ANM を表示しておく
-      if (!e.model.animations.some(a => a.frameCount > 0)) state.showEmptyAnms = true;
+    if (!e || !e.model) return;
+    if (!e.model.animations.length) { RS.UI.toast("このファイルには ANM がありません", "info", 2600); return; }
+    if (!state.stage) {
+      state.filesQuery = state.query;
+      state.filesPage = state.page;
     }
-    state.catalogMode = "anms"; state.activeFileId = fileId;
-    rebuildChips();
-    renderCatalog();
-  }
-
-  // ファイルカードのクリック: 履歴を積んで ANM 一覧へ
-  function enterFileView(fileId) {
-    if (state.catalogMode === "files") { state.filesQuery = state.query; state.filesPage = state.page; }
-    showAnmsLevel(fileId);
-    try { history.pushState({ rsView: "sadAnms", fileId }, ""); } catch (err) { /* 履歴が使えない環境では無視 */ }
-    scrollToCatalogTop();
-  }
-
-  // 「← ファイル一覧へ」
-  function requestBackToFiles() {
-    if (history.state && history.state.rsView === "sadAnms") {
-      try { history.back(); return; } catch (err) { /* fall through */ }
-    }
-    showFilesLevel();
-    scrollToCatalogTop();
+    const list = stageCardsFor(e);
+    state.filtered = list;
+    let pos = anmIndex == null ? 0 : list.findIndex(c => c.anmIndex === anmIndex);
+    if (pos < 0) pos = 0;
+    openStage(pos);
   }
 
   function openErrorModal(entry) {
@@ -1467,7 +1335,7 @@
     backToCatalog();
   }
 
-  // ブラウザ / マウスの戻る・進む (ファイル一覧 ⇄ ANM 一覧 ⇄ 詳細ステージ)
+  // ブラウザ / マウスの戻る・進む (ファイル一覧 ⇄ 詳細ステージ)
   function onHistoryPop(ev) {
     const s = ev.state || { rsView: "sadCatalog" };
     if (s.rsView === "sadStage") {
@@ -1475,25 +1343,15 @@
       if (state.stage) return;
       const entry = state.entries.find(x => x.id === s.fileId && x.model);
       if (!entry) return;
-      if (state.catalogMode !== "anms" || state.activeFileId !== entry.id) showAnmsLevel(entry.id, { fromHistory: true });
-      let pos = state.filtered.findIndex(c => !c.error && c.entry && c.entry.id === s.fileId && c.anmIndex === s.anmIndex);
-      if (pos < 0) {
-        const a = entry.model.animations[s.anmIndex];
-        if (a && !(a.frameCount > 0) && !state.showEmptyAnms) {
-          state.showEmptyAnms = true; renderCatalog();
-          pos = state.filtered.findIndex(c => c.entry.id === s.fileId && c.anmIndex === s.anmIndex);
-        }
-      }
-      if (pos >= 0) openStage(pos, { fromHistory: true });
+      const list = stageCardsFor(entry);
+      state.filtered = list;
+      if (!list.length) return;
+      let pos = list.findIndex(c => c.anmIndex === s.anmIndex);
+      if (pos < 0) pos = 0;
+      openStage(pos, { fromHistory: true });
       return;
     }
     if (state.stage) backToCatalog({ fromHistory: true });
-    if (s.rsView === "sadAnms") {
-      const entry = state.entries.find(x => x.id === s.fileId && x.model);
-      if (entry && (state.catalogMode !== "anms" || state.activeFileId !== entry.id)) showAnmsLevel(entry.id, { fromHistory: true });
-      return;
-    }
-    if (state.catalogMode === "anms") showFilesLevel();
   }
 
   function backToCatalog() {
@@ -1534,7 +1392,7 @@
   }
 
   // ---- ANM 項目ナビ (操作枠の専用行): そのファイルの ANM をボタンで直接選ぶ ----------------------
-  // 対象は 前の項目/次の項目 と同じ並び (validCards = ANM 一覧の内容。空 ANM は既定で除外、検索絞り込みは反映)。
+  // 対象は 前の項目/次の項目 と同じ並び (validCards = そのファイルの非空 ANM)。
   // 同じ並びのまま項目を移動したときはボタンを作り直さず、横スクロール位置も保つ。
   function buildAnmNav(st) {
     const row = els.anmNavRow, strip = els.anmNavStrip, valid = validCards();

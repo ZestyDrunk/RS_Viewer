@@ -31,7 +31,7 @@
     <div class="rs-head-main">
       <div class="rs-eyebrow">SAD</div>
       <h1>SAD ビューア</h1>
-      <p class="rs-lead">旧540 / !C4 / ENC_V1 の SAD を、ファイル一覧 → ANM 一覧 → 詳細ステージで閲覧します。ANM 名の日本語表示、外部パレット (.plt) の自動適用、衣装パーツの自動重ね合わせに対応。</p>
+      <p class="rs-lead">旧540 / !C4 / ENC_V1 の SAD を、ファイル一覧から詳細ステージで閲覧します。ANM 名の日本語表示、外部パレット (.plt) の自動適用、衣装パーツの自動重ね合わせに対応。</p>
     </div>
   </div>
 
@@ -98,15 +98,6 @@
         <div class="rs-progress-bar"><div class="rs-progress-fill" id="parseFill"></div></div>
       </div>
     </div>
-    <div class="rs-filebar" id="fileBar" hidden>
-      <button class="rs-btn is-sm" id="btnBackToFiles" type="button">← ファイル一覧へ</button>
-      <div class="rs-filebar-main">
-        <span id="fileBarBadges"></span>
-        <span class="rs-filebar-name" id="fileBarName"></span>
-        <span class="rs-filebar-sub" id="fileBarSub"></span>
-      </div>
-      <button class="rs-toggle" id="btnEmptyAnms" type="button" aria-pressed="false" title="フレーム数 0 の空 ANM も一覧に表示します">空の ANM を表示</button>
-    </div>
     <div class="rs-filterbar" id="filterBar">
       <label class="rs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 歩き, 待機）" autocomplete="off">
@@ -136,7 +127,7 @@
     <div class="rs-result-info" id="resultInfo"></div>
     <div id="pagerTop" aria-label="ページ送り（上部）"></div>
     <div class="rs-grid" id="grid"></div>
-    <div class="rs-empty rs-hidden" id="emptyMsg">該当する ANM がありません。</div>
+    <div class="rs-empty rs-hidden" id="emptyMsg">該当する SAD ファイルがありません。</div>
     <div id="pager"></div>
   </section>
 
