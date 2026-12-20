@@ -35,6 +35,7 @@
   const state = {
     tables: { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 },
     entries: [], cards: [], filtered: [], filter: "all", query: "", page: 1, pageSize: 48,
+    seriesFilter: "all", jobFilter: "all", bodyChipNamesSig: "",
     store: new RS.BufferStore(384 * 1024 * 1024), thumbs: null, busy: false, nextId: 1,
     view: { display: loadDisplay(), bg: "checker", hints: loadHints(), speed: loadSpeed() },
     attachments: [], attachFileId: null, attachPt: false, attachInfo: null, attachReeval: false,
@@ -56,6 +57,7 @@
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "parseStatus", "parseLabel", "parseSub", "parseFill",
      "fileBar", "btnBackToFiles", "fileBarBadges", "fileBarName", "fileBarSub", "btnEmptyAnms", "filterBar",
+     "bodyFilter", "seriesChips", "jobSelect", "bodyTagStats",
      "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
@@ -81,6 +83,12 @@
       state.query = els.searchInput.value; state.page = 1; applyFilter();
     }, 140));
     els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 48; state.page = 1; if (state.catalogMode === "files") state.filesPage = 1; renderCatalog(); });
+    els.jobSelect.addEventListener("change", () => {
+      state.jobFilter = els.jobSelect.value === "all" ? "all" : parseInt(els.jobSelect.value, 10);
+      if (!Number.isFinite(state.jobFilter)) state.jobFilter = "all";
+      if (state.catalogMode !== "files") return;
+      applyFilter();
+    });
     els.btnBackToFiles.addEventListener("click", requestBackToFiles);
     els.btnEmptyAnms.addEventListener("click", () => { state.showEmptyAnms = !state.showEmptyAnms; state.page = 1; renderCatalog(); });
     els.bgSelect.addEventListener("change", () => {
@@ -415,6 +423,7 @@
     if (tableChanged) RS.UI.toast("復号テーブル (308Table / 326Table) を読み込みました");
     if (!state.entries.length) {
       state.filter = "all"; state.query = ""; state.filesQuery = ""; state.page = 1; state.filesPage = 1;
+      state.seriesFilter = "all"; state.jobFilter = "all"; state.bodyChipNamesSig = "";
       state.catalogMode = "files"; state.activeFileId = null; state.showEmptyAnms = false;
       els.searchInput.value = "";
     }
@@ -734,6 +743,7 @@
     state.thumbs.reset();
     state.store.releaseAll();
     state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
+    state.seriesFilter = "all"; state.jobFilter = "all"; state.bodyChipNamesSig = "";
     state.catalogMode = "files"; state.activeFileId = null; state.filesPage = 1; state.filesQuery = ""; state.showEmptyAnms = false;
     state.chipSig = ""; state.fileShown = null;
     state.attachments = []; state.attachFileId = null; state.attachPt = false; state.attachInfo = null; state.attachReeval = false;
@@ -742,7 +752,8 @@
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
     els.pageHead.hidden = false; els.fileBar.hidden = true; els.formatChips.hidden = false;
-    clear(els.grid); clear(els.formatChips); clear(els.summaryStats);
+    els.bodyFilter.hidden = true; els.jobSelect.replaceChildren(); els.jobSelect.dataset.sig = ""; els.bodyTagStats.textContent = "";
+    clear(els.grid); clear(els.formatChips); clear(els.seriesChips); clear(els.summaryStats);
     els.resultInfo.replaceChildren();
     try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* ignore */ }
     RS.UI.toast(wasParsing ? "解析を中止して一覧をクリアしました" : "一覧をクリアしました");
@@ -809,6 +820,114 @@
     state.page = 1;
     if (state.catalogMode === "files") { state.filesQuery = state.query; state.filesPage = 1; }
     renderCatalog();
+  }
+
+  // =====================================================================================
+  // costume body filter: cosbody の標準ファイル名の本体だけをシリーズ / 職種で絞り込む
+  // =====================================================================================
+  const COSBODY_PATH_RE = /(^|[\\/])cosbody([\\/]|$)/i;
+  const BODY_NON_TARGET_RE = /_FX(?:_|\.|$)|_CHFX|_CH_FX|_PT(?:_|\.|$)|_CHPT|_CH_PT|_EFF(?:_|\.|$)|WP_EFF|SWING|WING|WEAPON|_CANNON|_SHIELD|_MW(?:_|\.|$)|_SW(?:_|\.|$)|_WG(?:_|\.|$)|SKIN_EFF|_FRONT|_BACK|_AVATAR/i;
+
+  function entryIsCosbody(e) {
+    return COSBODY_PATH_RE.test(String((e && (e.rel || e.path)) || ""));
+  }
+  function bodyTagOf(e) {
+    if (!e) return null;
+    if (e._bodyTag !== undefined) return e._bodyTag;
+    let tag = null;
+    if (entryIsCosbody(e) && RS.SadCostume && RS.SadCostume.lookupBody) {
+      tag = RS.SadCostume.lookupBody(e.name || e.rel || "");
+    }
+    e._bodyTag = tag;
+    return tag;
+  }
+  function looksLikeBodyFile(name) {
+    const base = String(name || "").replace(/\.sad$/i, "");
+    if (!base || BODY_NON_TARGET_RE.test(base)) return false;
+    return true;
+  }
+  function bodySeriesOrder(key) {
+    let m = /^Cos(\d+)$/.exec(key);
+    if (m) return [0, parseInt(m[1], 10)];
+    m = /^Collabo(\d+)$/.exec(key);
+    if (m) return [1, parseInt(m[1], 10)];
+    return [2, key];
+  }
+  function bodyFilterData() {
+    const series = new Map(), jobs = new Set();
+    let hasCosbody = false, tagged = 0, unmatched = 0;
+    for (const e of state.entries) {
+      const inCosbody = entryIsCosbody(e);
+      if (inCosbody) hasCosbody = true;
+      const t = bodyTagOf(e);
+      if (t) {
+        tagged++;
+        series.set(t.series, (series.get(t.series) || 0) + 1);
+        jobs.add(t.job);
+      } else if (inCosbody && looksLikeBodyFile(e.name || e.rel)) {
+        unmatched++;
+      }
+    }
+    const seriesList = [...series.entries()].sort((a, b) => {
+      const oa = bodySeriesOrder(a[0]), ob = bodySeriesOrder(b[0]);
+      if (oa[0] !== ob[0]) return oa[0] - ob[0];
+      return oa[1] < ob[1] ? -1 : (oa[1] > ob[1] ? 1 : 0);
+    });
+    return { hasCosbody, tagged, unmatched, seriesList, jobs: [...jobs].sort((a, b) => a - b) };
+  }
+  function updateBodyFilterUI() {
+    const data = bodyFilterData();
+    const visible = state.catalogMode === "files" && data.hasCosbody && data.tagged > 0;
+    if (!visible) {
+      els.bodyFilter.hidden = true;
+      clear(els.seriesChips); els.jobSelect.replaceChildren(); els.jobSelect.dataset.sig = "";
+      els.bodyTagStats.textContent = "";
+      state.bodyChipNamesSig = "";
+      if (state.catalogMode === "files") { state.seriesFilter = "all"; state.jobFilter = "all"; }
+      return;
+    }
+    if (state.seriesFilter !== "all" && !data.seriesList.some(x => x[0] === state.seriesFilter)) state.seriesFilter = "all";
+    if (state.jobFilter !== "all" && !data.jobs.includes(state.jobFilter)) state.jobFilter = "all";
+    els.bodyFilter.hidden = false;
+
+    const namesSig = data.seriesList.map(x => x[0]).join("|");
+    if (state.bodyChipNamesSig !== namesSig || els.seriesChips.children.length !== data.seriesList.length + 1) {
+      clear(els.seriesChips);
+      const addChip = (value, label) => {
+        const b = el("button", { class: "rs-chip", type: "button", dataset: { value } }, label, el("span", { class: "rs-chip-count" }));
+        b.addEventListener("click", () => {
+          if (state.catalogMode !== "files") return;
+          state.seriesFilter = value;
+          applyFilter();
+        });
+        els.seriesChips.appendChild(b);
+      };
+      addChip("all", "すべて");
+      for (const [s] of data.seriesList) addChip(s, s);
+      state.bodyChipNamesSig = namesSig;
+    }
+    const counts = [data.tagged, ...data.seriesList.map(x => x[1])];
+    const chipEls = els.seriesChips.querySelectorAll(".rs-chip");
+    for (let i = 0; i < chipEls.length; i++) {
+      const b = chipEls[i];
+      const cnt = b.querySelector(".rs-chip-count");
+      if (cnt) cnt.textContent = fmtInt(counts[i] || 0);
+      b.classList.toggle("is-active", b.dataset.value === state.seriesFilter);
+    }
+
+    const jobSig = data.jobs.join(",");
+    if (els.jobSelect.dataset.sig !== jobSig) {
+      const opts = [el("option", { value: "all", text: "すべての職種" })];
+      for (const j of data.jobs) opts.push(el("option", { value: String(j), text: (RS.SadCostume.JOB_NAMES && RS.SadCostume.JOB_NAMES[j]) || ("職種 " + j) }));
+      els.jobSelect.replaceChildren(...opts);
+      els.jobSelect.dataset.sig = jobSig;
+    }
+    els.jobSelect.value = data.jobs.includes(state.jobFilter) ? String(state.jobFilter) : "all";
+    if (els.jobSelect.value === "all" && state.jobFilter !== "all") state.jobFilter = "all";
+
+    let stats = "本体判定: 標準ファイル名 " + fmtInt(data.tagged) + " 件 / 未判定 " + fmtInt(data.unmatched) + " 件";
+    if (data.unmatched > 0) stats += "（未判定のファイルは「すべて」のときだけ表示されます）";
+    els.bodyTagStats.textContent = stats;
   }
 
   // ANM 名: 韓国語の原名を日本語の対応表 (RS.AnmNames) で日本語に置き換えて表示する。
@@ -912,12 +1031,19 @@
 
   function computeFileList() {
     const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const bodyOnly = state.seriesFilter !== "all" || state.jobFilter !== "all";
     const out = [];
     for (const e of state.entries) {
       const isErr = !!e.error;
       if (state.filter === "error") { if (!isErr) continue; }
       else if (isErr) { if (state.filter !== "all") continue; }
       else if (state.filter !== "all" && e.model.format.kind !== state.filter) continue;
+      if (bodyOnly) {
+        const t = bodyTagOf(e);
+        if (!t) continue;
+        if (state.seriesFilter !== "all" && t.series !== state.seriesFilter) continue;
+        if (state.jobFilter !== "all" && t.job !== state.jobFilter) continue;
+      }
       if (tokens.length) { const hay = fileSearchHay(e); if (!tokens.every(t => hay.indexOf(t) >= 0)) continue; }
       out.push({ entry: e, anmIndex: -1, error: isErr ? e.error : null, file: true });
     }
@@ -1024,6 +1150,7 @@
     els.fileBar.hidden = true;
     els.formatChips.hidden = false;
     els.searchInput.placeholder = "ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 歩き, 待機）";
+    updateBodyFilterUI();
     const list = computeFileList();
     state.filteredFiles = list;
     const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
@@ -1041,8 +1168,9 @@
         els.emptyMsg.classList.add("rs-hidden");
         els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
       } else {
+        const bodyOnly = state.seriesFilter !== "all" || state.jobFilter !== "all";
         els.emptyMsg.textContent = state.filter === "error" ? "読み込みに失敗したファイルはありません。"
-          : (state.entries.length ? "条件に一致する SAD ファイルがありません。" : "SAD ファイルがありません。");
+          : (state.entries.length ? (bodyOnly ? "条件に一致する本体がありません。シリーズを「すべて」、職種を「すべての職種」に戻すと解除できます。" : "条件に一致する SAD ファイルがありません。") : "SAD ファイルがありません。");
         els.emptyMsg.classList.remove("rs-hidden");
         els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
       }
@@ -1062,6 +1190,7 @@
   // 解析中の追記更新: 現在のページ / 絞り込みを保ったまま、増えたカードだけをグリッドへ追加する
   function syncFileCatalogLive() {
     if (state.stage || state.catalogMode !== "files" || els.catalogSection.hidden) return;
+    updateBodyFilterUI();
     const list = computeFileList();
     state.filteredFiles = list;
     const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
@@ -1108,6 +1237,7 @@
     els.btnEmptyAnms.textContent = "空の ANM を表示 (" + emptyTotal + ")";
     els.btnEmptyAnms.setAttribute("aria-pressed", state.showEmptyAnms ? "true" : "false");
     els.formatChips.hidden = true;
+    els.bodyFilter.hidden = true;
     els.searchInput.placeholder = "ANM 名・番号で絞り込み（例: 歩き, 待機, 攻撃, 2, #3）";
 
     const comp = computeAnmList(e);

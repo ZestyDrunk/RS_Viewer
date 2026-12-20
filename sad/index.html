@@ -118,6 +118,20 @@
         </select>
       </div>
     </div>
+    <div class="rs-bodyfilter" id="bodyFilter" hidden>
+      <div class="rs-bodyfilter-main">
+        <span class="rs-ctrl-label">シリーズ</span>
+        <div class="rs-chips" id="seriesChips"></div>
+        <label class="rs-bodyfilter-job">
+          <span class="rs-ctrl-label" for="jobSelect">職種</span>
+          <select class="rs-select" id="jobSelect" aria-label="職種で絞り込み"></select>
+        </label>
+      </div>
+      <div class="rs-bodyfilter-note">
+        <div>※ この絞り込みは JP版の衣装データ（Data\cosbody・ファイル名変更なし）のみ対応しています。ファイル名が異なるデータでは表示されません。</div>
+        <div class="rs-bodyfilter-stats" id="bodyTagStats"></div>
+      </div>
+    </div>
     <div class="rs-result-info" id="resultInfo"></div>
     <div id="pagerTop" aria-label="ページ送り（上部）"></div>
     <div class="rs-grid" id="grid"></div>
