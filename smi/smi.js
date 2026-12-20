@@ -38,7 +38,15 @@
 
   function pick(folder) {
     const opts = folder ? { directory: true } : { accept: ".smi", multiple: true };
-    RS.UI.pickFiles(opts).then(files => { if (files.length) loadEntries(RS.Files.fromFileList(files), folder); });
+    RS.UI.pickFiles(opts).then(async files => {
+      if (!files.length) return;
+      if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+      if (folder) { RS.UI.busy("フォルダー内のファイルを確認中…"); await RS.UI.nextPaint(); }
+      let entries;
+      try { entries = RS.Files.fromFileList(files, folder ? { exts: ["smi"], stripRootComponent: true } : undefined); }
+      catch (ex) { RS.UI.busyHide(); RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
+      loadEntries(entries, folder);
+    });
   }
 
   async function handleDrop(dt) {
@@ -49,16 +57,17 @@
   }
 
   async function loadEntries(rawEntries, strict) {
-    if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+    if (state.busy) { RS.UI.busyHide(); RS.UI.toast("読み込み中です"); return; }
     let list = rawEntries;
     if (strict) list = list.filter(e => e.ext === "smi");
     const seen = new Set(state.entries.map(e => e.rel + "|" + e.size));
     list = list.filter(e => { const k = e.rel + "|" + e.size; if (seen.has(k)) return false; seen.add(k); return true; });
-    if (!list.length) { RS.UI.toast(strict ? ".smi ファイルが見つかりません" : "読み込めるファイルがありません"); return; }
+    if (!list.length) { RS.UI.busyHide(); RS.UI.toast(strict ? ".smi ファイルが見つかりません" : "読み込めるファイルがありません"); return; }
 
     if (!state.entries.length) { state.activeFile = "all"; state.query = ""; els.searchInput.value = ""; }
     state.busy = true;
     showProgress(true);
+    RS.UI.busyHide();
     let ok = 0, err = 0, added = 0;
     for (let i = 0; i < list.length; i++) {
       const e = list[i];

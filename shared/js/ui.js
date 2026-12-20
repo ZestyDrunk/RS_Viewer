@@ -61,7 +61,8 @@ RS.UI = (() => {
       if (o.accept) input.accept = o.accept;
       if (o.directory) { input.webkitdirectory = true; input.setAttribute("webkitdirectory", ""); }
       input.addEventListener("change", () => {
-        const files = input.files ? Array.from(input.files) : [];
+        // FileList のまま返す (大量フォルダーで重い Array.from を、呼び出し側が状態表示を出した後に回すため)
+        const files = input.files || [];
         if (input.parentNode) input.parentNode.removeChild(input);
         resolve(files);
       });
@@ -171,5 +172,53 @@ RS.UI = (() => {
     }
   }
 
-  return { toast, wireDrop, pickFiles, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl };
+  // ---- busy status bar (解析前のフォルダー確認・.plt 読み込みなども画面に出す) --------------
+  let busyEl = null;
+  function ensureBusy() {
+    if (busyEl) return busyEl;
+    busyEl = el("div", { class: "rs-busy", attrs: { id: "rsBusy", role: "status", "aria-live": "polite", hidden: "" } },
+      el("div", { class: "rs-busy-head" },
+        el("span", { class: "rs-busy-spin", attrs: { "aria-hidden": "true" } }),
+        el("span", { class: "rs-busy-text" }),
+        el("span", { class: "rs-busy-sub" })),
+      el("div", { class: "rs-progress-bar rs-busy-bar" }, el("div", { class: "rs-progress-fill rs-busy-fill" })));
+    document.body.appendChild(busyEl);
+    return busyEl;
+  }
+  // text: 表示文言 (null/"" で非表示), opts: { ratio: 0..1 | null, sub: "n / N" }
+  function busy(text, opts) {
+    if (text == null || text === "") { busyHide(); return; }
+    const o = opts || {};
+    const box = ensureBusy();
+    const tx = box.querySelector(".rs-busy-text"), sb = box.querySelector(".rs-busy-sub");
+    const bar = box.querySelector(".rs-busy-bar"), fill = box.querySelector(".rs-busy-fill");
+    const t = String(text), sub = o.sub == null ? "" : String(o.sub);
+    if (tx.textContent !== t) tx.textContent = t;
+    if (sb.textContent !== sub) sb.textContent = sub;
+    if (typeof o.ratio === "number" && isFinite(o.ratio)) {
+      if (bar.hidden) bar.hidden = false;
+      const w = Math.round(Math.max(0, Math.min(1, o.ratio)) * 100) + "%";
+      if (fill.style.width !== w) fill.style.width = w;
+    } else {
+      if (!bar.hidden) bar.hidden = true;
+      if (fill.style.width !== "0%") fill.style.width = "0%";
+    }
+    if (box.hidden) box.hidden = false;
+  }
+  function busyHide() {
+    if (!busyEl) return;
+    if (!busyEl.hidden) busyEl.hidden = true;
+    const fill = busyEl.querySelector(".rs-busy-fill"); if (fill) fill.style.width = "0%";
+  }
+  // 1 フレーム描画させてから重い同期処理へ進むための待ち (背景タブでは setTimeout で保険)
+  function nextPaint() {
+    return new Promise(resolve => {
+      let done = false;
+      const fin = () => { if (done) return; done = true; resolve(); };
+      try { requestAnimationFrame(() => setTimeout(fin, 0)); } catch (e) { setTimeout(fin, 0); }
+      setTimeout(fin, 120);
+    });
+  }
+
+  return { toast, wireDrop, pickFiles, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl, busy, busyHide, nextPaint };
 })();

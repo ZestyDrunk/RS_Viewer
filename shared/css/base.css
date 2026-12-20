@@ -278,6 +278,28 @@ canvas { display: block; }
 .rs-progress-bar { height: 9px; border-radius: 999px; background: var(--bg-deep); overflow: hidden; }
 .rs-progress-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent) 0%, #e27a52 100%); transition: width .12s linear; }
 
+/* ---- busy status bar (解析前のフォルダー確認・.plt 読み込みなど) --------------------------- */
+.rs-busy {
+  position: fixed; z-index: 60; left: 50%; top: 66px; transform: translateX(-50%);
+  width: min(620px, calc(100vw - 24px));
+  display: flex; flex-direction: column; gap: 7px;
+  padding: 10px 14px 11px; border-radius: 12px;
+  background: rgba(255, 255, 255, .97); border: 1px solid var(--line-strong);
+  box-shadow: 0 10px 30px rgba(48, 38, 22, .18);
+}
+.rs-busy[hidden] { display: none; }
+.rs-busy-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rs-busy-spin {
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--accent-line); border-top-color: var(--accent);
+  animation: rs-busy-rot .8s linear infinite;
+}
+@keyframes rs-busy-rot { to { transform: rotate(360deg); } }
+.rs-busy-text { font-size: 13px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.rs-busy-sub { margin-left: auto; flex: none; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.rs-busy .rs-busy-bar { height: 6px; }
+.rs-busy .rs-busy-bar[hidden] { display: none; }
+
 /* ---- modals ------------------------------------------------------------------------------ */
 .rs-modal-backdrop {
   position: fixed; inset: 0; z-index: 200;

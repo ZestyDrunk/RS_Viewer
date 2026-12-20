@@ -8,6 +8,7 @@
   const SC = RS.SadScene;
   const TW = 220, TH = 165;
   const PARSE_CONCURRENCY = 6; // フォルダー解析の並列数 (ファイル読み込みの待ちを重ねる。表示順は入力順を維持)
+  const PLT_CONCURRENCY = 8; // 外部パレット (.plt) の並列読み込み数
   const DEFAULT_DISPLAY = { color: true, blend: true, rawBlend: false, shadow: true, layer: true, link: true, anchor: true, info: true };
   const TOGGLE_DEFS = [
     { key: "color", label: "色", title: "色レイヤー (body)" },
@@ -161,7 +162,16 @@
   // =====================================================================================
   function pick(folder) {
     const opts = folder ? { directory: true } : { accept: ".sad,.sad1,.sad2,.plt,.dat", multiple: true };
-    RS.UI.pickFiles(opts).then(files => { if (files.length) loadEntries(RS.Files.fromFileList(files), folder); });
+    RS.UI.pickFiles(opts).then(async files => {
+      if (!files.length) return;
+      if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+      // 先に状態を出して 1 フレーム描画してから、ファイル確認 (重い同期処理) に入る
+      if (folder) { RS.UI.busy("フォルダー内のファイルを確認中…"); await RS.UI.nextPaint(); }
+      let entries;
+      try { entries = RS.Files.fromFileList(files, folder ? { exts: ["sad", "sad1", "sad2", "plt", "dat"], stripRootComponent: true, lazySize: true } : undefined); }
+      catch (ex) { RS.UI.busyHide(); RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
+      loadEntries(entries, folder);
+    });
   }
 
   // 外部パレット (.plt) だけを追加する (単体 SAD を開いた後に色を合わせる用)
@@ -211,7 +221,7 @@
   }
 
   async function loadEntries(rawEntries, strict) {
-    if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+    if (state.busy) { RS.UI.busyHide(); RS.UI.toast("読み込み中です"); return; }
     // 復号テーブル上書き (308Table.dat / 326Table.dat)
     const tableEntries = rawEntries.filter(e => /^(308Table|326Table)\.dat$/i.test(e.name));
     let tableChanged = false;
@@ -222,20 +232,59 @@
         else if (/^326/i.test(te.name) && buf.length >= 326) { state.tables.t326 = buf.slice(0, 326); tableChanged = true; }
       } catch (e) { /* ignore */ }
     }
-    let rest = rawEntries.filter(e => tableEntries.indexOf(e) < 0);
+    const rest = rawEntries.filter(e => tableEntries.indexOf(e) < 0);
     // 外部パレット (.plt): SAD と同じ名前なら自動で対応付ける
     const pltEntries = rest.filter(e => e.ext === "plt");
-    rest = rest.filter(e => e.ext !== "plt");
+    const sadRaw = rest.filter(e => e.ext !== "plt");
+    let list = sadRaw;
+    if (strict) list = list.filter(e => e.ext === "sad" || e.ext === "sad1" || e.ext === "sad2");
+    // 重複除去: 同じ rel + 同じサイズは除外。lazySize のエントリは rel が新規なら size を読まずに通す
+    // (File.size の初回取得は 1 件 ~0.2ms かかるため、8,500 件の事前取得で 1.5 秒止まるのを避ける)
+    const seenByRel = new Map();
+    const markSeen = (rel, size) => {
+      let set = seenByRel.get(rel);
+      if (!set) { set = new Set(); seenByRel.set(rel, set); }
+      set.add(size);
+    };
+    for (const ent of state.entries) markSeen(ent.rel, ent.size);
+    list = list.filter(e => {
+      const set = seenByRel.get(e.rel);
+      if (!set) { markSeen(e.rel, e.size == null ? null : e.size); return true; }
+      const sz = e.size != null ? e.size : (e.file.size || 0);
+      e.size = sz;
+      if (set.has(sz)) return false;
+      set.add(sz); return true;
+    });
+    // 解析用の実行コンテキスト (plt 読み込み中もキャンセルできるよう先に作る)
+    const run = {
+      id: ++parseSeq, total: list.length, done: 0, ok: 0, err: 0, cards: 0, cancelled: false,
+      nextIssue: 0, nextCommit: 0, results: new Array(list.length), currentRel: ""
+    };
     let pltRes = { added: 0, failed: 0, firstError: "" };
     if (pltEntries.length) {
-      pltRes = await addPltEntries(pltEntries);
+      // .plt の読み込み中も画面に進捗を出す (解析開始前に固まって見えないように)。
+      // SAD もある場合は先に一覧 (空または既存) を出しておき、「クリア」でキャンセルできるようにする。
+      state.busy = true;
+      state.parseRun = run;
+      if (list.length && !state.stage) {
+        rebuildChips();
+        if (!state.entries.length) { state.page = 1; renderCatalog(); }
+        else if (state.catalogMode === "files") syncFileCatalogLive();
+      }
+      const showBar = pltEntries.length >= 8; // 少件数では進捗バーは出さず件数表示のみ
+      const pltOpts = (done, total) => showBar ? { ratio: total ? done / total : 1, sub: fmtInt(done) + " / " + fmtInt(total) } : { sub: fmtInt(done) + " / " + fmtInt(total) };
+      RS.UI.busy("外部パレット (.plt) を確認中…", pltOpts(0, pltEntries.length));
+      pltRes = await addPltEntries(pltEntries, run, (done, total) => {
+        RS.UI.busy("外部パレット (.plt) を確認中…", pltOpts(done, total));
+      });
+      if (run.cancelled || state.parseRun !== run) return; // クリアでキャンセルされた
+      state.parseRun = null;
+      state.busy = false;
+      RS.UI.busyHide();
       if (pltRes.failed && pltRes.firstError) RS.UI.toast("一部の .plt を読み込めません: " + pltRes.firstError, "error", 3600);
     }
-    let list = rest;
-    if (strict) list = list.filter(e => e.ext === "sad" || e.ext === "sad1" || e.ext === "sad2");
-    const seen = new Set(state.entries.map(e => e.rel + "|" + e.size));
-    list = list.filter(e => { const k = e.rel + "|" + e.size; if (seen.has(k)) return false; seen.add(k); return true; });
     if (!list.length) {
+      RS.UI.busyHide();
       if (pltRes.added || pltRes.failed) {
         refreshPalettes();
         afterPaletteRefresh();
@@ -252,11 +301,8 @@
     }
 
     state.busy = true;
-    const run = {
-      id: ++parseSeq, total: list.length, done: 0, ok: 0, err: 0, cards: 0, cancelled: false,
-      nextIssue: 0, nextCommit: 0, results: new Array(list.length), currentRel: ""
-    };
     state.parseRun = run;
+    RS.UI.busyHide(); // ここからは一覧内の解析中表示 (parseStatus) に切り替える
     els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
     // 解析開始直後から一覧 (空または既存) を出し、解析中表示を出す
     if (!state.stage) {
@@ -289,6 +335,8 @@
         const i = run.nextIssue++;
         if (i >= list.length) return;
         const e = list[i];
+        // lazySize の場合、ここ (ワーカー内・分割実行) で初めて File.size を読む
+        if (e.size == null) e.size = e.file.size || 0;
         const entry = {
           id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: RS.Files.entryToRef(e),
           model: null, error: null, stageRenderer: null,
@@ -337,26 +385,52 @@
   //   - ファイル名 (拡張子を除く) が一致する SAD に対応付ける。同ディレクトリ優先。
   //   - 対応付いたら外部パレット バンク 1 を自動適用 (ステージの「パレット」で内蔵 / 各バンクへ切替可)
   // =====================================================================================
-  async function addPltEntries(entries) {
+  // .plt を並列読み込みする (以前は 1 件ごとに setTimeout(0) で 2,357 件だと 10〜20 秒かかっていた)。
+  // run がキャンセルされたら途中結果を残さず中断する。
+  async function addPltEntries(entries, run, onProgress) {
     let added = 0, failed = 0, firstError = "";
-    for (const e of entries) {
-      await new Promise(r => setTimeout(r, 0));
-      const rel = e.rel || e.path || e.name;
-      if (state.plts.some(p => p.rel === rel && p.name === e.name)) continue; // 重複
-      const base = RS.Bin.stripExt(e.name).toLowerCase();
-      const item = { id: state.nextPltId++, name: e.name, rel, basename: base, banks: null, bankCount: 0, layout: "", label: "", headerCount: null, size: e.size, error: null };
-      try {
-        const buf = await e.file.arrayBuffer();
-        const plt = RS.Formats.Plt.parse(buf, rel);
-        item.banks = plt.banks; item.bankCount = plt.bankCount; item.layout = plt.layout; item.label = plt.label;
-        item.headerCount = plt.headerCount; item.size = plt.size;
-        added++;
-      } catch (ex) {
-        item.error = String(ex.message || ex); failed++;
-        if (!firstError) firstError = e.name + ": " + item.error;
+    const total = entries.length;
+    let idx = 0, done = 0, lastYield = performance.now(), lastReport = 0;
+    const cancelled = () => !!(run && (run.cancelled || state.parseRun !== run));
+    const pending = new Set();
+    const worker = async () => {
+      while (true) {
+        if (cancelled()) return;
+        const i = idx++; if (i >= total) return;
+        const e = entries[i];
+        const rel = e.rel || e.path || e.name;
+        const dupKey = rel + "|" + e.name;
+        if (!pending.has(dupKey) && !state.plts.some(p => p.rel === rel && p.name === e.name)) {
+          pending.add(dupKey);
+          const base = RS.Bin.stripExt(e.name).toLowerCase();
+          // lazySize でも .plt は File.size を読まず、読み込んだバッファ長を使う
+          const item = { id: state.nextPltId++, name: e.name, rel, basename: base, banks: null, bankCount: 0, layout: "", label: "", headerCount: null, size: e.size == null ? 0 : e.size, error: null };
+          try {
+            const buf = await e.file.arrayBuffer();
+            if (cancelled()) return;
+            item.size = buf.byteLength;
+            const plt = RS.Formats.Plt.parse(buf, rel);
+            item.banks = plt.banks; item.bankCount = plt.bankCount; item.layout = plt.layout; item.label = plt.label;
+            item.headerCount = plt.headerCount; item.size = plt.size;
+            added++;
+          } catch (ex) {
+            if (cancelled()) return;
+            item.error = String(ex.message || ex); failed++;
+            if (!firstError) firstError = e.name + ": " + item.error;
+          }
+          if (cancelled()) return;
+          state.plts.push(item);
+        }
+        done++;
+        const now = performance.now();
+        if (onProgress && now - lastReport >= 100) { lastReport = now; onProgress(done, total); }
+        if (now - lastYield > 24) { await new Promise(r => setTimeout(r, 0)); lastYield = performance.now(); }
       }
-      state.plts.push(item);
-    }
+    };
+    const workers = [];
+    for (let w = 0; w < Math.min(PLT_CONCURRENCY, total); w++) workers.push(worker());
+    await Promise.all(workers);
+    if (onProgress && !cancelled()) onProgress(done, total);
     return { added, failed, firstError };
   }
 
@@ -507,6 +581,7 @@
     const wasParsing = !!state.parseRun;
     if (state.parseRun) { state.parseRun.cancelled = true; state.parseRun = null; }
     state.busy = false;
+    RS.UI.busyHide();
     hideParseStatus();
     els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
     stopPlaybackInternal();

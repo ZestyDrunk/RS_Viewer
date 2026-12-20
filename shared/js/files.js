@@ -6,12 +6,24 @@ RS.Files = (() => {
   function norm(path) { return String(path || "").replace(/\\/g, "/").replace(/^\/+/, ""); }
 
   // [{file, name, path, rel, size, ext}]
+  // opts.exts: 許可する拡張子 (小文字の配列/Set)。エントリを作る前に絞り込む (大量フォルダー対策)
+  // opts.stripRootComponent: ディレクトリ選択時、先頭の選択フォルダ名だけを取り除く (全件 split を回避)
+  // opts.lazySize: size を null のままにする (大量フォルダーでは File.size の初回取得が 1 件 ~0.2ms かかるため、
+  //   利用側が必要になった時点で e.file.size を読む。呼び出し側は size==null を許容すること)
   function fromFileList(list, opts) {
     const o = opts || {};
+    const allow = o.exts ? (o.exts instanceof Set ? o.exts : new Set(Array.from(o.exts, x => String(x).toLowerCase()))) : null;
     const out = [];
-    for (const f of Array.from(list || [])) {
-      const path = norm(f.webkitRelativePath || f.name);
-      out.push({ file: f, name: f.name, path, rel: path, size: f.size, ext: extOf(f.name) });
+    for (const f of (list || [])) {
+      const name = f.name;
+      const ext = extOf(name);
+      if (allow && !allow.has(ext)) continue;
+      const path = norm(f.webkitRelativePath || name);
+      out.push({ file: f, name, path, rel: path, size: o.lazySize ? null : f.size, ext });
+    }
+    if (o.stripRootComponent) {
+      for (const e of out) { const i = e.path.indexOf("/"); if (i >= 0) e.rel = e.path.slice(i + 1); }
+      return out;
     }
     return stripCommonRoot(out, !!o.keepRoot);
   }

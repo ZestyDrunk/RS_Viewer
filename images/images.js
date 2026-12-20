@@ -42,9 +42,13 @@
 
   function pick(folder) {
     const opts = folder ? { directory: true } : { accept: Images.ACCEPT_ATTR, multiple: true };
-    RS.UI.pickFiles(opts).then(files => {
+    RS.UI.pickFiles(opts).then(async files => {
       if (!files.length) return;
-      const entries = RS.Files.fromFileList(files);
+      if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+      if (folder) { RS.UI.busy("フォルダー内のファイルを確認中…"); await RS.UI.nextPaint(); }
+      let entries;
+      try { entries = RS.Files.fromFileList(files, folder ? { exts: Images.ACCEPT_EXT, stripRootComponent: true } : undefined); }
+      catch (ex) { RS.UI.busyHide(); RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
       loadEntries(entries, folder);
     });
   }
@@ -57,15 +61,16 @@
   }
 
   async function loadEntries(entries, strict) {
-    if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+    if (state.busy) { RS.UI.busyHide(); RS.UI.toast("読み込み中です"); return; }
     let list = entries;
     if (strict) list = list.filter(e => Images.ACCEPT_EXT.indexOf(e.ext) >= 0);
     const seen = new Set(state.entries.map(e => e.rel + "|" + e.size));
     list = list.filter(e => { const k = e.rel + "|" + e.size; if (seen.has(k)) return false; seen.add(k); return true; });
-    if (!list.length) { RS.UI.toast(strict ? "対応画像 (.tga/.png/.jpg/.gif/.bmp/.webp) が見つかりません" : "読み込めるファイルがありません"); return; }
+    if (!list.length) { RS.UI.busyHide(); RS.UI.toast(strict ? "対応画像 (.tga/.png/.jpg/.gif/.bmp/.webp) が見つかりません" : "読み込めるファイルがありません"); return; }
 
     state.busy = true;
     showProgress(true);
+    RS.UI.busyHide();
     let ok = 0, err = 0;
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
