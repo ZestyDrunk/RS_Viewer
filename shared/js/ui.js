@@ -87,7 +87,14 @@ RS.UI = (() => {
   }
 
   // ---- modal ------------------------------------------------------------------------
+  // モーダルを開くと履歴を 1 つ積み、ブラウザの「戻る」でページを離れずモーダルだけ閉じる。
   const openModals = [];
+  let modalSeq = 0;
+  window.addEventListener("popstate", () => {
+    if (!openModals.length) return;
+    const top = openModals[openModals.length - 1];
+    top.close({ fromHistory: true });
+  });
   function openModal(opts) {
     const o = opts || {};
     const titleEl = el("h2", { class: "rs-modal-title", text: o.title || "" });
@@ -102,10 +109,17 @@ RS.UI = (() => {
     backdrop.addEventListener("mousedown", e => { if (e.target === backdrop) ctrl.close(); });
     let closed = false;
     const ctrl = {
+      id: ++modalSeq, historyPushed: false,
       backdrop, dialog, body: bodyEl, footer: footEl,
       setTitle(t, sub) { titleEl.textContent = t || ""; subEl.textContent = sub || ""; },
-      close() {
-        if (closed) return; closed = true;
+      close(closeOpts) {
+        if (closed) return;
+        const fromHistory = !!(closeOpts && closeOpts.fromHistory);
+        // 「✕ 閉じる」等からの通常クローズは履歴を 1 つ戻す (popstate 側で実際に閉じる)
+        if (!fromHistory && ctrl.historyPushed && history.state && history.state.rsModal === ctrl.id) {
+          try { history.back(); return; } catch (e) { /* 履歴が使えない場合はそのまま閉じる */ }
+        }
+        closed = true;
         if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
         const i = openModals.indexOf(ctrl); if (i >= 0) openModals.splice(i, 1);
         if (!openModals.length) document.body.classList.remove("rs-modal-open");
@@ -115,6 +129,8 @@ RS.UI = (() => {
     document.body.appendChild(backdrop);
     document.body.classList.add("rs-modal-open");
     openModals.push(ctrl);
+    try { history.pushState({ rsModal: ctrl.id }, ""); ctrl.historyPushed = true; }
+    catch (e) { ctrl.historyPushed = false; }
     return ctrl;
   }
 

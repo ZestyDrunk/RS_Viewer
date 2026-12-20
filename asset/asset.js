@@ -47,7 +47,10 @@
     els.searchInput.addEventListener("input", debounce(() => { state.query = els.searchInput.value; state.page = 1; applyFilter(); }, 140));
     RS.UI.wireDrop(els.dropzone, handleDrop);
 
-    els.btnBack.addEventListener("click", backToCatalog);
+    els.btnBack.addEventListener("click", requestBackFromStage);
+    // ブラウザ / マウスの「戻る」でページを離れず、詳細ステージを閉じて一覧へ戻る
+    window.addEventListener("popstate", onHistoryPop);
+    try { history.replaceState({ rsView: "assetCatalog" }, ""); } catch (e) { /* 履歴が使えない環境では無視 */ }
     els.btnZoomOut.addEventListener("click", () => { if (state.vp) state.vp.zoomStep(-1); });
     els.btnZoomIn.addEventListener("click", () => { if (state.vp) state.vp.zoomStep(1); });
     els.btnFit.addEventListener("click", () => { if (state.vp) state.vp.fit(); });
@@ -446,11 +449,13 @@
     m.hidden = false; m.textContent = text; m.classList.toggle("is-soft", !!soft);
   }
 
-  function openStage(path) {
+  function openStage(path, opts) {
     const entry = state.files.get(path);
     if (!entry) { RS.UI.toast("参照ファイルがありません: " + path, "error"); return; }
     if (entry.error) { RS.UI.toast(entry.error, "error", 3600); return; }
-    if (!state.stage) state.savedScrollY = window.scrollY;
+    const hadStage = !!state.stage;
+    const prevHistoryPushed = hadStage ? !!state.stage.historyPushed : false;
+    if (!hadStage) state.savedScrollY = window.scrollY;
     stopStagePlayback();
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
@@ -463,6 +468,15 @@
       lastMissing: [], dynFrameEl: null, dynRefsEl: null
     };
     state.stage = st;
+    // 履歴: 一覧 → 詳細ステージで 1 つ積む。ステージ内で別 Asset を開いたら replaceState。
+    const histState = { rsView: "assetStage", path };
+    try {
+      if (opts && opts.fromHistory) { st.historyPushed = true; }
+      else if (hadStage && prevHistoryPushed) { history.replaceState(histState, ""); st.historyPushed = true; }
+      else if (hadStage) { st.historyPushed = false; }
+      else { history.pushState(histState, ""); st.historyPushed = true; }
+    } catch (err) { st.historyPushed = hadStage ? prevHistoryPushed : false; }
+    state.lastStage = { path };
 
     clear(els.stageBadges);
     els.stageBadges.append(RS.UI.badgeEl("ASSET", "basset"), typeBadge(entry));
@@ -484,6 +498,25 @@
     state.vp.setContent(null);
 
     loadStageInitial(st);
+  }
+
+  // 「← 一覧へ戻る」: 履歴を積んでいれば history.back() で戻る
+  function requestBackFromStage() {
+    const st = state.stage;
+    if (st && st.historyPushed && history.state && history.state.rsView === "assetStage") {
+      try { history.back(); return; } catch (e) { /* fall through */ }
+    }
+    backToCatalog();
+  }
+
+  // ブラウザ / マウスの戻る・進む
+  function onHistoryPop(ev) {
+    const s = ev.state;
+    if (s && s.rsView === "assetStage" && !state.stage) {
+      const target = (state.lastStage && state.lastStage.path) || s.path;
+      if (target && state.files.has(target)) { openStage(target, { fromHistory: true }); return; }
+    }
+    if (state.stage) backToCatalog({ fromHistory: true });
   }
 
   function backToCatalog() {

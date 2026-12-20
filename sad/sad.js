@@ -64,7 +64,10 @@
     RS.UI.wireDrop(els.dropzone, handleDrop);
 
     // stage controls
-    els.btnBack.addEventListener("click", backToCatalog);
+    els.btnBack.addEventListener("click", requestBackFromStage);
+    // ブラウザ / マウスの「戻る」でページを離れず、詳細ステージを閉じて一覧へ戻る
+    window.addEventListener("popstate", onHistoryPop);
+    try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* file:// 等で履歴が使えない場合は無視 */ }
     els.btnPrevItem.addEventListener("click", () => stepItem(-1));
     els.btnNextItem.addEventListener("click", () => stepItem(1));
     els.btnPlay.addEventListener("click", togglePlay);
@@ -390,12 +393,14 @@
     return 0;
   }
 
-  function openStage(filteredPos) {
+  function openStage(filteredPos, opts) {
     const card = state.filtered[filteredPos];
     if (!card) return;
     if (card.error) { openErrorModal(card.entry); return; }
     const e = card.entry, m = e.model;
-    if (!state.stage) state.savedScrollY = window.scrollY;
+    const hadStage = !!state.stage;
+    const prevHistoryPushed = hadStage ? !!state.stage.historyPushed : false;
+    if (!hadStage) state.savedScrollY = window.scrollY;
     stopPlaybackInternal();
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
@@ -410,6 +415,15 @@
       scene: null, sceneKey: null, sceneError: null, filmThumbs: null, filmCards: [], live: null, liveEls: {}
     };
     state.stage = st;
+    // 履歴: 一覧 → 詳細ステージで 1 つ積む。ステージ内で項目を切り替えたら replaceState。
+    const histState = { rsView: "sadStage", fileId: e.id, anmIndex: card.anmIndex, pos: filteredPos };
+    try {
+      if (opts && opts.fromHistory) { st.historyPushed = true; }
+      else if (hadStage && prevHistoryPushed) { history.replaceState(histState, ""); st.historyPushed = true; }
+      else if (hadStage) { st.historyPushed = false; }
+      else { history.pushState(histState, ""); st.historyPushed = true; }
+    } catch (err) { st.historyPushed = hadStage ? prevHistoryPushed : false; }
+    state.lastStage = { pos: filteredPos, fileId: e.id, anmIndex: card.anmIndex };
     els.btnPlay.textContent = "▶ 再生";
     els.bgSelect.value = state.view.bg;
     window.scrollTo(0, 0);
@@ -420,6 +434,32 @@
     buildAttachUI(st);
     applyStageChange(st, { fit: true, rebuildFilm: true });
     updateAttachCount();
+  }
+
+  // 「← 一覧へ戻る」: 履歴を積んでいれば history.back() で戻る (戻れない環境では直接閉じる)
+  function requestBackFromStage() {
+    const st = state.stage;
+    if (st && st.historyPushed && history.state && history.state.rsView === "sadStage") {
+      try { history.back(); return; } catch (e) { /* fall through */ }
+    }
+    backToCatalog();
+  }
+
+  // ブラウザ / マウスの戻る・進む
+  function onHistoryPop(ev) {
+    const s = ev.state;
+    if (s && s.rsView === "sadStage" && !state.stage) {
+      // 「進む」で詳細ステージを再表示
+      let pos = -1;
+      const ls = state.lastStage;
+      if (ls) {
+        const c = state.filtered[ls.pos];
+        if (c && !c.error && c.entry && c.entry.id === s.fileId && c.anmIndex === s.anmIndex) pos = ls.pos;
+      }
+      if (pos < 0) pos = state.filtered.findIndex(c => !c.error && c.entry && c.entry.id === s.fileId && c.anmIndex === s.anmIndex);
+      if (pos >= 0) { openStage(pos, { fromHistory: true }); return; }
+    }
+    if (state.stage) backToCatalog({ fromHistory: true });
   }
 
   function backToCatalog() {
