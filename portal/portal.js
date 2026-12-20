@@ -52,7 +52,47 @@
     }
     busy = false;
     els.btnPick.disabled = false; els.btnPick.textContent = oldLabel;
+
+    // 単一ファイルで対応ビューアが 1 つに決まり、引き継ぎ上限内なら自動で開く
+    const routedTargets = ORDER.filter(t => groups[t].length > 0);
+    if (entries.length === 1 && routedTargets.length === 1 && unsupported.length === 0) {
+      const target = routedTargets[0], items = groups[target];
+      const bytes = items.reduce((n, it) => n + it.size, 0);
+      if (bytes <= MAX_HANDOFF) {
+        const retryBtn = renderAutoOpen(target, items);
+        handoffAndOpen(target, items, retryBtn);
+        return;
+      }
+    }
     renderResult(groups, unsupported, entries.length);
+  }
+
+  // 単一ファイルの自動遷移中に表示するパネル（自動で移動しない場合の再試行ボタン付き）
+  function renderAutoOpen(target, items) {
+    const T = TARGETS[target];
+    const box = els.routeResult;
+    clear(box);
+    box.hidden = false;
+    const it = items[0];
+    const retry = el("button", { class: "rs-btn is-primary", type: "button", text: T.label + "で開く →" });
+    retry.addEventListener("click", () => handoffAndOpen(target, items, retry));
+    const row = el("div", { class: "portal-route-row" },
+      el("div", { class: "portal-route-info" },
+        el("span", { class: "rs-badge rs-b-" + T.cls, text: T.short }),
+        el("b", { text: "1 件" }),
+        el("span", { text: fmtBytes(it.size) }),
+        el("span", { text: "→ " + T.label + " へ自動で移動します" }),
+        el("span", { class: "rs-small", text: it.label || "" })),
+      retry,
+      el("div", { class: "portal-route-files", text: (it.rel || it.name) + " を引き継いでいます…（自動で移動しない場合は右のボタン）" }));
+    box.appendChild(el("div", { class: "portal-route-head" },
+      el("h3", { text: "判定結果" }),
+      el("span", { text: "単一ファイルのため、そのまま対応ビューアを開きます" })));
+    const list = el("div", { class: "portal-route-list" });
+    list.appendChild(row);
+    box.appendChild(list);
+    try { box.scrollIntoView({ block: "nearest" }); } catch (e) { /* ignore */ }
+    return retry;
   }
 
   function filePreview(items) {
