@@ -56,10 +56,11 @@
       <a class="portal-format-card" href="sad/index.html">
         <div class="portal-format-top"><span class="rs-badge rs-b-b540">旧540</span><span class="rs-badge rs-b-bc4">!C4</span><span class="rs-badge rs-b-benc">ENC_V1</span></div>
         <h3>SAD</h3>
-        <p>キャラクター・エフェクトのアニメーションビューア</p>
-        <div class="portal-format-meta">
-          <div><span>衣装セット</span><code class="rs-code">Data\cosbody</code> ＋ <code class="rs-code">Data\cosequipment</code></div>
-          <div><span>ヒーローセット</span><code class="rs-code">Data\Heros</code> ＋ <code class="rs-code">Data\Equipment</code></div>
+        <p>キャラクター・エフェクトのアニメーションビューア（ANM 名の日本語表示つき）</p>
+        <div class="portal-format-info">
+          <div class="portal-format-row"><span class="portal-format-k">対応形式</span><span class="portal-format-v">旧540（平文）/ !C4 / ENC_V1（RS_SAD_ENC_V1・XTEA-CTR）。<code class="rs-code">308Table.dat</code> / <code class="rs-code">326Table.dat</code> で復号テーブル上書き可。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">主な機能</span><span class="portal-format-v">ファイル一覧 → ANM 一覧 → 詳細ステージ。外部パレット (.plt) の自動適用・バンク切替、LINK 合成、衣装パーツの自動重ね合わせ（武器・盾・翼・FX・攻撃エフェクト、ON/OFF・手動追加）、再生速度 通常 / ×0.5、ズーム、基準点・ReleasePos 表示。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">データの場所</span><span class="portal-format-v"><b>衣装セット</b>: <code class="rs-code">Data\cosbody</code>（衣装本体）＋ <code class="rs-code">Data\cosequipment</code>（装備・羽・攻撃エフェクト）。<br><b>ヒーローセット</b>: <code class="rs-code">Data\Heros</code>（ヒーロー本体）＋ <code class="rs-code">Data\Equipment</code>（装備・翼）。<br>Fallen Angel 系の一部衣装は基本翼が <code class="rs-code">Data\Equipment</code> にあります。</span></div>
         </div>
         <span class="portal-format-go">開く →</span>
       </a>
@@ -67,19 +68,21 @@
         <div class="portal-format-top"><span class="rs-badge rs-b-bsd">SD</span></div>
         <h3>SD</h3>
         <p>スプライトバンクの一覧・拡大ビューア</p>
-        <div class="portal-format-meta">
-          <div><span>対応形式</span>8bpp パレット / 16bpp・alpha 層・影・輪郭</div>
-          <div><span>データの場所</span><code class="rs-code">Data\Interface</code> など</div>
+        <div class="portal-format-info">
+          <div class="portal-format-row"><span class="portal-format-k">対応形式</span><span class="portal-format-v">SD スプライトバンク（8bpp パレット / 16bpp RGB555）。16bpp alpha 層（半透明・半透明α）、影マスク、輪郭マスク、レイヤーなし・片方・両方の組み合わせに対応。ヘッダは全ファイル共通でバージョン番号なし。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">主な機能</span><span class="portal-format-v">全スプライトのグリッド一覧（各カードに bpp と α / 影 / 輪郭 を表示）、検索・ファイルチップ・ページ切替、クリックで拡大（ズーム・前後移動・レイヤー切替・BPP/構成表示）。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">データの場所</span><span class="portal-format-v"><code class="rs-code">Data\Interface</code>（多くは <code class="rs-code">Data\Interface\game</code>）、<code class="rs-code">Data\Misc</code>、<code class="rs-code">Data\event</code>。</span></div>
         </div>
         <span class="portal-format-go">開く →</span>
       </a>
       <a class="portal-format-card" href="smi/index.html">
         <div class="portal-format-top"><span class="rs-badge rs-b-bsmi">SMI</span></div>
         <h3>SMI</h3>
-        <p>アイテム・スキルアイコンなどの画像バンク</p>
-        <div class="portal-format-meta">
-          <div><span>対応形式</span>16bpp RGB555 / 8bpp パレット</div>
-          <div><span>データの場所</span><code class="rs-code">Data\Misc</code> など</div>
+        <p>アイテム・スキル・ギルドスキルアイコンの画像バンク</p>
+        <div class="portal-format-info">
+          <div class="portal-format-row"><span class="portal-format-k">対応形式</span><span class="portal-format-v">16bpp RGB555 / 8bpp パレット（RGB565→555）。1 画像 = 1 スプライト。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">主な機能</span><span class="portal-format-v">全画像のコンタクトシート表示、番号・元ファイル名・SMI 名・サイズでの検索、ページ切替、クリックで拡大（フィット最大 10 倍・前後移動・メタ情報）。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">データの場所</span><span class="portal-format-v"><code class="rs-code">Data\Misc</code>、<code class="rs-code">Data\event</code>、<code class="rs-code">Data\Interface\game</code>。</span></div>
         </div>
         <span class="portal-format-go">開く →</span>
       </a>
@@ -87,19 +90,21 @@
         <div class="portal-format-top"><span class="rs-badge rs-b-basset">ASSET</span></div>
         <h3>Asset</h3>
         <p>UI シーン・連番アニメーション・テクスチャ</p>
-        <div class="portal-format-meta">
-          <div><span>対応形式</span>RAWASST v1（texture / animation_texture / ui）</div>
-          <div><span>データの場所</span><code class="rs-code">Assets</code>（<code class="rs-code">Data</code> と同じ階層・別フォルダ）</div>
-          <div>フォルダーごと読み込みがおすすめ</div>
+        <div class="portal-format-info">
+          <div class="portal-format-row"><span class="portal-format-k">対応形式</span><span class="portal-format-v">RAWASST v1（<code class="rs-code">.asset</code>）。texture（BGRA8 生画素・Premultiplied 対応）、animation_texture（連番フレーム）、ui（1920×1080 配置シーン）。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">主な機能</span><span class="portal-format-v">参照テクスチャを解決して UI シーン合成・アニメーション再生、カテゴリチップ・検索・ページ切替、レイアウトツリー表示。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">データの場所</span><span class="portal-format-v"><code class="rs-code">Assets</code> は <code class="rs-code">Data</code> の中ではなく <code class="rs-code">Data</code> と同じ階層の別フォルダー。<code class="rs-code">Assets</code> フォルダーごと読み込むのがおすすめです（中に UI / Texture / AnimationTexture のサブフォルダがあります）。単体の <code class="rs-code">.asset</code> も画像として表示可能。</span></div>
         </div>
         <span class="portal-format-go">開く →</span>
       </a>
       <a class="portal-format-card" href="images/index.html">
         <div class="portal-format-top"><span class="rs-badge rs-b-bimg">画像</span></div>
         <h3>画像</h3>
-        <p>TGA / PNG / JPEG / GIF / BMP / WebP</p>
-        <div class="portal-format-meta">
-          <div><span>TGA の場所</span><code class="rs-code">Data\Scenario\Red Stone</code></div>
+        <p>汎用画像ビューア（TGA / PNG / JPEG / GIF / BMP / WebP）</p>
+        <div class="portal-format-info">
+          <div class="portal-format-row"><span class="portal-format-k">対応形式</span><span class="portal-format-v">TGA（16/24/32bpp・RLE 対応）、PNG / JPEG / GIF / BMP / WebP。拡張子ではなく中身の先頭バイトで判定。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">主な機能</span><span class="portal-format-v">コンタクトシート一覧、検索、明るさ切替 標準 / ×1.5 / ×2（表示のみ・元ファイルは変更しない）、クリックで拡大。</span></div>
+          <div class="portal-format-row"><span class="portal-format-k">データの場所</span><span class="portal-format-v">TGA は <code class="rs-code">Data\Scenario\Red Stone</code>（マップ画像）。</span></div>
         </div>
         <span class="portal-format-go">開く →</span>
       </a>

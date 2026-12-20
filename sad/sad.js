@@ -212,8 +212,8 @@
     const names = new Set(folderQueue.map(f => (f.name || "").toLowerCase()));
     const hasBody = names.has("cosbody"), hasEq = names.has("cosequipment");
     if (hasBody && hasEq) return "cosbody（衣装本体）と cosequipment（装備パーツ）をまとめて読み込みます。";
-    if (hasBody) return "ヒント: cosbody は衣装本体用です。武器・翼・攻撃エフェクトなどは cosequipment に分かれている場合が多いので、必要なら「＋ フォルダーを追加」で cosequipment も追加してください。";
-    if (hasEq) return "ヒント: cosequipment は武器・盾・翼・攻撃エフェクトなどの装備パーツ用です。衣装本体は cosbody に分かれている場合が多いです。";
+    if (hasBody) return "ヒント: cosbody は衣装本体用です。装備・羽・攻撃エフェクトは cosequipment に分かれている場合が多いので、必要なら「＋ フォルダーを追加」で cosequipment も追加してください。";
+    if (hasEq) return "ヒント: cosequipment は武器・盾・翼・攻撃エフェクトの装備パーツ用です。衣装本体は cosbody に分かれている場合が多いです。";
     return "";
   }
   function renderFolderQueue() {
@@ -2241,7 +2241,7 @@
       }
       const missing = total - loaded;
       let msg = "衣装データの対応表に一致するシリーズです: 関連パーツ " + loaded + " / " + total + " 件を読み込み済みから自動選択しました。";
-      if (missing > 0) msg += "未読み込みの関連パーツが " + missing + " 件あります（衣装本体は cosbody、武器・翼・攻撃エフェクトなどは cosequipment を追加読み込みすると自動選択されます）。";
+      if (missing > 0) msg += "未読み込みの関連パーツが " + missing + " 件あります（衣装本体は cosbody、武器・翼・攻撃エフェクトは cosequipment を追加読み込みすると自動選択されます。基本翼の一部は Equipment を追加読み込みすると自動選択されます）。";
       grid.appendChild(el("div", { class: "rs-attach-msg", attrs: { id: "attachAutoMsg" }, text: msg }));
     } else {
       grid.appendChild(el("div", { class: "rs-attach-msg is-warn", attrs: { id: "attachAutoMsg" },
