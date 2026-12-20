@@ -1281,9 +1281,14 @@
     }
     if (dc0 > 1 && state.preferredDir == null) state.preferredDir = dir0;
     const startFrame = m.info.imageMode === "raw" ? 0 : firstVisibleFrame(m, renderer, card.anmIndex, dir0);
+    // 前/次・ANM 項目行の移動では拡大率と表示位置も維持する (一覧から開き直すと fit に戻る)
+    const keepView = !!(keep && keep.zoom > 0);
     const st = {
       card, cardPos: filteredPos, entry: e, model: m, anmIndex: card.anmIndex, dir: dir0, frame: startFrame,
-      zoom: 1, panX: 0, panY: 0, needsFit: true, playing: false, autoPlay: false, timer: null,
+      zoom: keepView ? clamp(keep.zoom, 0.02, 32) : 1,
+      panX: keepView && isFinite(keep.panX) ? keep.panX : 0,
+      panY: keepView && isFinite(keep.panY) ? keep.panY : 0,
+      needsFit: !keepView, playing: false, autoPlay: false, timer: null,
       renderer,
       scene: null, sceneKey: null, sceneError: null, filmThumbs: null, filmCards: [], live: null, liveEls: {}
     };
@@ -1307,7 +1312,7 @@
     buildDirPills(st);
     buildAttachUI(st);
     buildPaletteBar(st);
-    applyStageChange(st, { fit: true, rebuildFilm: true });
+    applyStageChange(st, { fit: !keepView, rebuildFilm: true });
     if (keep && keep.play) {
       // 再生中 (または再生の意思を保ったまま) 項目移動 → 新しい ANM でも自動再生を継続する
       if (anm0 && anm0.frameCount > 1) startPlayback(st);
@@ -1372,8 +1377,8 @@
     if (i < 0) return;
     const next = valid[i + delta];
     if (!next) return;
-    // 向き (ユーザーが選んだ preferredDir) と再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を次の項目へ引き継ぐ
-    openStage(state.filtered.indexOf(next), { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay) } });
+    // 向き (preferredDir)・再生状態・拡大率/表示位置を次の項目へ引き継ぐ
+    openStage(state.filtered.indexOf(next), { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay), zoom: st.zoom, panX: st.panX, panY: st.panY } });
   }
 
   function updateStageHeader(st) {
@@ -1477,8 +1482,8 @@
     if (!target || target === st.card) return;
     const pos = state.filtered.indexOf(target);
     if (pos < 0) return;
-    // 向き (ユーザーが選んだ preferredDir) と再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を移動先へ引き継ぐ
-    openStage(pos, { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay) } });
+    // 向き (preferredDir)・再生状態・拡大率/表示位置を移動先へ引き継ぐ
+    openStage(pos, { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay), zoom: st.zoom, panX: st.panX, panY: st.panY } });
   }
 
   function stepPlayableCount(st) { const a = currentAnm(st); return a ? a.frameCount : 0; }
