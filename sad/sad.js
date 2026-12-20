@@ -233,12 +233,9 @@
     if (state.stage) {
       // 詳細ステージ表示中に追加読み込みされた場合は一覧へ戻らず件数だけ更新
       rebuildChips();
-    } else if (state.catalogMode === "files" && state.entries.length === 1 && state.entries[0].model) {
-      // 単一 SAD の読み込みは、そのまま ANM 一覧へ (履歴を積むので「戻る」でファイル一覧へ)
-      const onlyId = state.entries[0].id;
-      showAnmsLevel(onlyId);
-      try { history.pushState({ rsView: "sadAnms", fileId: onlyId }, ""); } catch (err) { /* ignore */ }
     } else {
+      // 単一 SAD でも必ず「1 SAD = 1 カード」のファイル一覧から表示する
+      // (カードをクリックすると ANM 一覧へ。単一ファイル時は自動で ANM 一覧へ飛ばさない)
       rebuildChips();
       state.page = 1;
       renderCatalog();
