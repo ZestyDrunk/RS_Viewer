@@ -273,10 +273,29 @@ RS.SadScene = (() => {
     const pos = d * anm.frameCount + f;
     const sprite = anm.sprite[pos];
     if (sprite === undefined || sprite === 0xFFFF) return null;
-    const comp = a.renderer.compose(sprite, {
+    const layerOpts = {
       color: opts.color !== false, blend: opts.blend !== false,
       shadow: false, layer: false, rawBlend: !!opts.rawBlend
-    });
+    };
+    // 追加パーツ (SWING や翼 FX など) もゲームと同じく LinkAnm を 1 段合成する。
+    // 例: 16_SWING_Cos11_FX #12 (PutMethod 2) → #17 fx꿈틀거림 (PutMethod 3)
+    const chain = resolveLinkChain(a.model, a.renderer, itemIndex, frame, dir, true);
+    const layers = [];
+    for (const ai of chain) {
+      const lanm = a.model.animations[ai];
+      if (!lanm || !lanm.frameCount || !lanm.directCount) continue;
+      const lspr = spriteForAnm(a.model, ai, frame, dir);
+      if (lspr === undefined || lspr === 0xFFFF) continue;
+      const lcomp = a.renderer.compose(lspr, layerOpts);
+      if (!lcomp || !lcomp.canvas) continue;
+      layers.push({
+        anmIndex: ai, anm: lanm, sprite: lspr, comp: lcomp,
+        method: lanm.putMethod, opacity: anmOpacity(lanm, frame)
+      });
+    }
+    if (!layers.length) return null;
+    const main = layers[0];
+    const comp = main.comp;
     const role = a.role || "manual";
     const back = !!(anm.backFrame[pos] || 0);
     const inBackOrder = ATTACH_BACK_ORDER.indexOf(role) >= 0;
@@ -286,7 +305,7 @@ RS.SadScene = (() => {
       slot: role, role, roleLabel: a.roleLabel || ATTACH_ROLE_LABELS[role] || "追加SAD",
       model: a.model, renderer: a.renderer, anmIndex: itemIndex, anm,
       frame: f, direct: d, pos, sprite, back, effectiveBack,
-      comp, opacity: anmOpacity(anm, frame)
+      comp, opacity: main.opacity, layers
     };
   }
 
@@ -317,7 +336,7 @@ RS.SadScene = (() => {
       const sprite = spriteForAnm(model, ai, o.frame, o.dir);
       return {
         anmIndex: ai, sprite, anm, method: anm.putMethod,
-        noGlow: isLinkTargetAnm(model, ai),
+        noGlow: isLinkTargetAnm(model, ai) && chain.length === 1,
         opacity: anmOpacity(anm, o.frame), comp: renderer.compose(sprite, opts)
       };
     });
@@ -331,8 +350,9 @@ RS.SadScene = (() => {
       r = Math.max(r, c.canvas.width - c.anchorX); b = Math.max(b, c.canvas.height - c.anchorY);
     }
     for (const p of parts) addBounds(p.comp);
-    for (const it of ordered.back) addBounds(it.comp);
-    for (const it of ordered.front) addBounds(it.comp);
+    const addItemBounds = it => { for (const ly of (it.layers || [{ comp: it.comp }])) addBounds(ly.comp); };
+    for (const it of ordered.back) addItemBounds(it);
+    for (const it of ordered.front) addItemBounds(it);
     if (!ok) { l = 0; t = 0; r = 1; b = 1; }
 
     const W = Math.max(1, Math.ceil(r - l)), H = Math.max(1, Math.ceil(b - t));
@@ -341,9 +361,12 @@ RS.SadScene = (() => {
     g.imageSmoothingEnabled = false;
     const ox = -l, oy = -t;
     const drawItem = it => {
-      const c = it.comp;
-      drawPutCanvas(g, c.canvas, Math.round(ox - c.anchorX), Math.round(oy - c.anchorY), it.anm.putMethod, it.opacity,
-        { noGlow: isLinkTargetAnm(it.model, it.anmIndex) });
+      const layers = it.layers || [{ anmIndex: it.anmIndex, anm: it.anm, comp: it.comp, method: it.anm.putMethod, opacity: it.opacity }];
+      for (const ly of layers) {
+        const c = ly.comp;
+        drawPutCanvas(g, c.canvas, Math.round(ox - c.anchorX), Math.round(oy - c.anchorY), ly.method != null ? ly.method : ly.anm.putMethod, ly.opacity,
+          { noGlow: layers.length === 1 && isLinkTargetAnm(it.model, ly.anmIndex) });
+      }
     };
     for (const it of ordered.back) drawItem(it);
     for (const p of parts) {
