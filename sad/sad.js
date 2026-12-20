@@ -852,20 +852,37 @@
       const spr = SC.spriteForAnm(model, ai, frame, dir);
       return { ai, spr, comp: renderer.compose(spr, layerOpts) };
     });
-    if (parts.length >= 2 && SC.colorLayerIsMask(renderer, parts[0].spr) && !SC.colorLayerIsMask(renderer, parts[1].spr)) parts = [parts[1]];
-    const live = parts.filter(p => p.comp && !p.comp.empty);
+    // 白マスク + 色付き LINK: 色付き側だけを通常の不透明スプライトとして描く (LINK 色側の FX も適用しない)
+    const coloredOnly = parts.length >= 2 && SC.colorLayerIsMask(renderer, parts[0].spr) && !SC.colorLayerIsMask(renderer, parts[1].spr);
+    if (coloredOnly) parts = [parts[1]];
+    const live = [];
+    for (const p of parts) {
+      if (!p.comp || p.comp.empty || !p.comp.canvas) continue;
+      // 透明背景の加算系 FX (PutMethod 0..6) はステージと同じ発光表示にする (黒背景付きの発光スプライト対策)。
+      // LINK 色側 (他の ANM の linkAnm 先) は通常の不透明スプライトのまま。
+      const anm = model.animations[p.ai];
+      const pm = anm ? (anm.putMethod | 0) : 7;
+      let c = p.comp;
+      if (pm >= 0 && pm <= 6 && !coloredOnly && !SC.isLinkTargetAnm(model, p.ai)) {
+        const cv = RS.Pixels.createCanvas(p.comp.canvas.width, p.comp.canvas.height);
+        const fg = cv.getContext("2d");
+        fg.imageSmoothingEnabled = false;
+        SC.drawPutCanvas(fg, p.comp.canvas, 0, 0, pm, SC.anmOpacity(anm, frame));
+        c = { canvas: cv, width: p.comp.width, height: p.comp.height, anchorX: p.comp.anchorX, anchorY: p.comp.anchorY, empty: false };
+      }
+      live.push(c);
+    }
     if (!live.length) return null;
-    if (live.length === 1) return live[0].comp;
+    if (live.length === 1) return live[0];
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    for (const p of live) {
-      const c = p.comp;
+    for (const c of live) {
       l = Math.min(l, -c.anchorX); t = Math.min(t, -c.anchorY);
       r = Math.max(r, c.canvas.width - c.anchorX); b = Math.max(b, c.canvas.height - c.anchorY);
     }
     const w = Math.max(1, Math.round(r - l)), hh = Math.max(1, Math.round(b - t));
     const canvas = RS.Pixels.createCanvas(w, hh);
     const g = canvas.getContext("2d"); g.imageSmoothingEnabled = false;
-    for (const p of live) { const c = p.comp; g.drawImage(c.canvas, Math.round(-c.anchorX - l), Math.round(-c.anchorY - t)); }
+    for (const c of live) g.drawImage(c.canvas, Math.round(-c.anchorX - l), Math.round(-c.anchorY - t));
     return { canvas, width: w, height: hh, anchorX: -l, anchorY: -t, empty: false };
   }
 

@@ -154,7 +154,35 @@ RS.SadScene = (() => {
     }
   }
 
-  function legacyCompositeCanvas(g, srcCanvas, dx, dy, method, opacity) {
+  // 他 ANM の linkAnm 先になっている ANM (白マスク + 色付き LINK ペアの色側など) か。
+  // これらはゲームでは黒マスクの上に加算される色レイヤーで、単体表示でも不透明のまま描く必要がある。
+  const linkTargetCache = new WeakMap();
+  function linkTargetSet(model) {
+    if (!model || !model.animations) return null;
+    let set = linkTargetCache.get(model);
+    if (set) return set;
+    set = new Set();
+    for (const a of model.animations) {
+      const l = a && a.linkAnm;
+      if (Number.isInteger(l) && l >= 0 && l < model.animations.length) set.add(l);
+    }
+    linkTargetCache.set(model, set);
+    return set;
+  }
+  function isLinkTargetAnm(model, anmIndex) {
+    const set = linkTargetSet(model);
+    return !!(set && set.has(anmIndex));
+  }
+
+  // PutMethod 0..6 (画面色と FXMIX する効果) の合成。
+  // ゲーム (PutSpriteFX / FXMIX) は不透明な画面バッファに対して計算する:
+  //   - 既に不透明な絵がある画素 (キャラ・装備など): 従来どおりゲーム式に FXMIX して上書き
+  //   - 背景が透明な画素: 黒 (0,0,0) を背景とみなすと黒背景付きの発光スプライトが黒い塊になるため、
+  //     加算系 (0/1/3/5/6) は「発光」として最大チャンネル / 31 をアルファにして合成する (黒画素は透明)。
+  //     method 2 (覆焼) は暗くする効果なのでマスク強度に比例した黒シルエット、method 4 (覆い焼き) は
+  //     背景ゼロでは 0 になるためスプライト色の発光として扱う。FX 同士の重なりは加算的に合成する。
+  //   - noGlow: LINK 色側など通常の不透明スプライトとして扱う (従来の動作のまま)。
+  function legacyCompositeCanvas(g, srcCanvas, dx, dy, method, opacity, noGlow) {
     const sw = srcCanvas.width | 0, sh = srcCanvas.height | 0;
     if (sw <= 0 || sh <= 0 || opacity <= 0) return;
     dx = Math.round(dx); dy = Math.round(dy);
@@ -172,14 +200,45 @@ RS.SadScene = (() => {
       const coverage = (sd[i + 3] / 255) * opacity;
       if (coverage <= 0) continue;
       const sr = rgb8To5(sd[i]), sg5 = rgb8To5(sd[i + 1]), sb = rgb8To5(sd[i + 2]);
-      const dr = rgb8To5(dd[i]), dg = rgb8To5(dd[i + 1]), db = rgb8To5(dd[i + 2]);
-      const rr = legacyFxChannel(sr, dr, method);
-      const rg = legacyFxChannel(sg5, dg, method);
-      const rb = legacyFxChannel(sb, db, method);
-      const or = Math.round(dr + (rr - dr) * coverage);
-      const og = Math.round(dg + (rg - dg) * coverage);
-      const ob = Math.round(db + (rb - db) * coverage);
-      dd[i] = rgb5To8(or); dd[i + 1] = rgb5To8(og); dd[i + 2] = rgb5To8(ob); dd[i + 3] = 255;
+      const da = dd[i + 3];
+      if (noGlow || da >= 250) {
+        // 不透明な絵の上 (または noGlow): ゲームと同じく背景色と FXMIX して上書き
+        const dr = rgb8To5(dd[i]), dg = rgb8To5(dd[i + 1]), db = rgb8To5(dd[i + 2]);
+        const rr = legacyFxChannel(sr, dr, method);
+        const rg = legacyFxChannel(sg5, dg, method);
+        const rb = legacyFxChannel(sb, db, method);
+        const or = Math.round(dr + (rr - dr) * coverage);
+        const og = Math.round(dg + (rg - dg) * coverage);
+        const ob = Math.round(db + (rb - db) * coverage);
+        dd[i] = rgb5To8(or); dd[i + 1] = rgb5To8(og); dd[i + 2] = rgb5To8(ob); dd[i + 3] = 255;
+        continue;
+      }
+      if (method === 2) {
+        // 覆焼: マスク強度 (最大チャンネル) に比例した黒シルエット (白マスクは従来どおり不透明)
+        const mask = Math.max(sr, sg5, sb) / 31;
+        const addA = coverage * mask;
+        if (addA <= 0) continue;
+        const na = Math.min(1, da / 255 + addA);
+        dd[i] = 0; dd[i + 1] = 0; dd[i + 2] = 0; dd[i + 3] = Math.round(na * 255);
+        continue;
+      }
+      // 透明〜半透明の背景: 発光として加算合成 (premultiplied で合成してから戻す)
+      const tr = method === 4 ? sr : legacyFxChannel(sr, 0, method);
+      const tg = method === 4 ? sg5 : legacyFxChannel(sg5, 0, method);
+      const tb = method === 4 ? sb : legacyFxChannel(sb, 0, method);
+      const mx = Math.max(tr, tg, tb);
+      if (mx <= 0) continue;
+      const aSrc = coverage * (mx / 31); // 発光の不透明度 (0..1)
+      const daN = da / 255;
+      const pr = Math.min(255, dd[i] * daN + rgb5To8(tr) * aSrc);
+      const pg = Math.min(255, dd[i + 1] * daN + rgb5To8(tg) * aSrc);
+      const pb = Math.min(255, dd[i + 2] * daN + rgb5To8(tb) * aSrc);
+      const na = Math.min(1, daN + aSrc);
+      if (na <= 0) continue;
+      dd[i] = Math.max(0, Math.min(255, Math.round(pr / na)));
+      dd[i + 1] = Math.max(0, Math.min(255, Math.round(pg / na)));
+      dd[i + 2] = Math.max(0, Math.min(255, Math.round(pb / na)));
+      dd[i + 3] = Math.round(na * 255);
     }
     g.putImageData(dst, x0, y0);
   }
@@ -190,10 +249,10 @@ RS.SadScene = (() => {
     g.filter = "none";
   }
 
-  function drawPutCanvas(g, srcCanvas, dx, dy, method, opacity) {
+  function drawPutCanvas(g, srcCanvas, dx, dy, method, opacity, opt) {
     if (opacity == null) opacity = 1;
     if (!srcCanvas || opacity <= 0) return;
-    if (method >= 0 && method <= 6) { legacyCompositeCanvas(g, srcCanvas, dx, dy, method, opacity); return; }
+    if (method >= 0 && method <= 6) { legacyCompositeCanvas(g, srcCanvas, dx, dy, method, opacity, !!(opt && opt.noGlow)); return; }
     const m = PUT_METHODS[method] || PUT_METHODS[7];
     g.globalCompositeOperation = m.op;
     g.globalAlpha = m.alpha * opacity;
@@ -258,6 +317,7 @@ RS.SadScene = (() => {
       const sprite = spriteForAnm(model, ai, o.frame, o.dir);
       return {
         anmIndex: ai, sprite, anm, method: anm.putMethod,
+        noGlow: isLinkTargetAnm(model, ai),
         opacity: anmOpacity(anm, o.frame), comp: renderer.compose(sprite, opts)
       };
     });
@@ -282,11 +342,13 @@ RS.SadScene = (() => {
     const ox = -l, oy = -t;
     const drawItem = it => {
       const c = it.comp;
-      drawPutCanvas(g, c.canvas, Math.round(ox - c.anchorX), Math.round(oy - c.anchorY), it.anm.putMethod, it.opacity);
+      drawPutCanvas(g, c.canvas, Math.round(ox - c.anchorX), Math.round(oy - c.anchorY), it.anm.putMethod, it.opacity,
+        { noGlow: isLinkTargetAnm(it.model, it.anmIndex) });
     };
     for (const it of ordered.back) drawItem(it);
     for (const p of parts) {
-      drawPutCanvas(g, p.comp.canvas, Math.round(ox - p.comp.anchorX), Math.round(oy - p.comp.anchorY), p.method, p.opacity);
+      drawPutCanvas(g, p.comp.canvas, Math.round(ox - p.comp.anchorX), Math.round(oy - p.comp.anchorY), p.method, p.opacity,
+        { noGlow: p.noGlow });
     }
     for (const it of ordered.front) drawItem(it);
 
@@ -296,6 +358,6 @@ RS.SadScene = (() => {
   return {
     PUT_METHODS, ATTACH_ROLE_LABELS, ATTACH_BACK_ORDER, ATTACH_FRONT_ORDER, anmHint, eventFlags,
     runtimeTransparency, anmOpacity, spriteForAnm, validLink, linkChain, colorLayerIsMask, resolveLinkChain,
-    drawPutCanvas, attachmentFrameInfo, sceneOrder, composeFullScene, legacyFxChannel
+    isLinkTargetAnm, drawPutCanvas, attachmentFrameInfo, sceneOrder, composeFullScene, legacyFxChannel
   };
 })();
