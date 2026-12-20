@@ -406,13 +406,23 @@
     renderCatalog();
   }
 
-  function labelOfIndex(m, idx) {
+  // ANM 名: 韓国語の原名を日本語の対応表 (RS.AnmNames) で日本語に置き換えて表示する。
+  // 対応表に無い名前は原名のまま。原文はカードの小さな併記・ツールチップ・情報カードに残す。
+  function anmNameInfo(m, idx) {
     const nm = (m.animationNames && m.animationNames[idx]) || "";
+    const ja = nm ? RS.AnmNames.translate(nm) : null;
+    return { nm, ja: (ja != null && ja !== nm) ? ja : null };
+  }
+  // 「日本語（原文）」形式 (翻訳が無ければ原文のみ、空なら "")
+  function anmDisplayName(m, idx) {
+    return RS.AnmNames.withOriginal((m.animationNames && m.animationNames[idx]) || "");
+  }
+  function labelOfIndex(m, idx) {
+    const nm = anmDisplayName(m, idx);
     return nm ? idx + " " + nm : "ANM " + idx;
   }
   function cardLabel(m, idx) {
-    const nm = (m.animationNames && m.animationNames[idx]) || "";
-    return nm || ("ANM " + idx);
+    return anmDisplayName(m, idx) || ("ANM " + idx);
   }
 
   // 代表アニメ: 最初にフレームがある ANM (無ければ 0)
@@ -439,8 +449,9 @@
     const m = e.model;
     let hay = e.rel + " " + e.name + " " + (e.error || "");
     if (m) {
-      const names = (m.animationNames || []).filter(Boolean).join(" ");
-      hay += " " + (m.sadName || "") + " " + names + " " + m.format.kind + " " + m.format.label;
+      const names = (m.animationNames || []).filter(Boolean);
+      const namesJa = names.map(n => RS.AnmNames.translate(n) || "").filter(Boolean);
+      hay += " " + (m.sadName || "") + " " + names.join(" ") + " " + namesJa.join(" ") + " " + m.format.kind + " " + m.format.label;
     }
     return hay.toLowerCase();
   }
@@ -470,7 +481,8 @@
       if (isEmpty) emptyCount++;
       if (tokens.length) {
         const nm = (m.animationNames && m.animationNames[i]) || "";
-        const hay = (nm + " " + i + " " + pad(i, 2) + " " + pad(i, 3) + " #" + i + " anm" + i + " " + (a.sourceName || "")).toLowerCase();
+        const ja = nm ? (RS.AnmNames.translate(nm) || "") : "";
+        const hay = (nm + " " + ja + " " + i + " " + pad(i, 2) + " " + pad(i, 3) + " #" + i + " anm" + i + " " + (a.sourceName || "")).toLowerCase();
         if (!tokens.every(t => hay.indexOf(t) >= 0)) continue;
       }
       if (isEmpty && !state.showEmptyAnms) continue;
@@ -490,7 +502,7 @@
     state.catalogMode = "files"; state.activeFileId = null;
     els.fileBar.hidden = true;
     els.formatChips.hidden = false;
-    els.searchInput.placeholder = "ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 기사, 걷기）";
+    els.searchInput.placeholder = "ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 歩き, 待機）";
     const list = computeFileList();
     state.filteredFiles = list;
     const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
@@ -594,7 +606,7 @@
     els.btnEmptyAnms.textContent = "空の ANM を表示 (" + emptyTotal + ")";
     els.btnEmptyAnms.setAttribute("aria-pressed", state.showEmptyAnms ? "true" : "false");
     els.formatChips.hidden = true;
-    els.searchInput.placeholder = "ANM 名・番号で絞り込み（例: 待機, 걷기, 2, #3）";
+    els.searchInput.placeholder = "ANM 名・番号で絞り込み（例: 歩き, 待機, 攻撃, 2, #3）";
 
     const comp = computeAnmList(e);
     const list = comp.list, emptyCount = comp.emptyCount;
@@ -624,19 +636,24 @@
     const frag = document.createDocumentFragment();
     for (let k = 0; k < items.length; k++) {
       const item = items[k], anm = m.animations[item.anmIndex];
-      const nm = (m.animationNames && m.animationNames[item.anmIndex]) || "";
+      const nameInfo = anmNameInfo(m, item.anmIndex);
+      const primaryName = nameInfo.ja || nameInfo.nm || ("ANM " + item.anmIndex);
       const cv = el("canvas", { width: TW, height: TH });
       const meta = el("div", { class: "rs-card-meta" }, RS.UI.formatBadge(f.kind));
       if (anm.frameCount > 0) meta.append(el("span", { text: anm.frameCount + "F" }), el("span", { text: anm.directCount + "方向" }));
       else meta.append(el("span", { class: "rs-card-note", text: "空 (0F)" }));
       if (anm.linkAnm !== 0xFFFF && SC.validLink(anm.linkAnm, m)) meta.appendChild(el("span", { class: "rs-card-note", text: "· LINK" }));
+      const titleRow = el("div", { class: "rs-card-title" },
+        el("span", { class: "rs-card-idx", text: "#" + pad(item.anmIndex, 2) }),
+        el("span", { class: "rs-card-label", text: primaryName }));
+      if (nameInfo.ja) titleRow.appendChild(el("span", { class: "rs-card-label-orig", text: nameInfo.nm }));
       const card = el("button", { class: "rs-card", type: "button" },
         el("div", { class: "rs-card-thumb" }, cv),
         el("div", { class: "rs-card-body" },
-          el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-idx", text: "#" + pad(item.anmIndex, 2) }), el("span", { class: "rs-card-label", text: nm || ("ANM " + item.anmIndex) })),
+          titleRow,
           el("div", { class: "rs-card-file", text: e.rel }),
           meta));
-      card.title = e.rel + "\n#" + item.anmIndex + " " + (nm || "(ANM 名なし)") + " — " + anm.frameCount + "F / " + anm.directCount + "方向";
+      card.title = e.rel + "\n#" + item.anmIndex + " " + (anmDisplayName(m, item.anmIndex) || "(ANM 名なし)") + " — " + anm.frameCount + "F / " + anm.directCount + "方向";
       const absPos = start + k;
       card.addEventListener("click", () => openStage(absPos));
       frag.appendChild(card);
@@ -1268,7 +1285,7 @@
     const rtSpan = el("span", { text: live.runtime + "  (不透明度 " + live.opacity + ")" });
     st.liveEls.runtime = rtSpan;
     const itemPairs = [
-      ["項目", "#" + st.anmIndex + "  " + ((m.animationNames && m.animationNames[st.anmIndex]) || "(ANM 名なし)")],
+      ["項目", "#" + st.anmIndex + "  " + (anmDisplayName(m, st.anmIndex) || "(ANM 名なし)")],
       ["フレーム数 / 方向数", a.frameCount + " / " + (a.directCount || 0)],
       ["PutMethod", el("span", {}, pm + " : " + pmName + "  ", el("span", { class: "rs-pill-view", text: "閲覧値" }))],
       ["FPS / PPS", a.fps + " / " + a.pps],

@@ -31,7 +31,7 @@
     <div class="rs-head-main">
       <div class="rs-eyebrow">SAD</div>
       <h1>SAD ビューア</h1>
-      <p class="rs-lead">旧540 / !C4（v0x65・0x66・0x68・0x69・新レイアウト）/ ENC_V1 など色々な形式の SAD を、1 ファイル = 1 カードの一覧で表示します（サムネイルは正面方向の代表フレーム）。ファイルをクリックすると ANM 一覧が開き、空の ANM は既定で非表示（ボタンで表示切替）。ANM をクリックすると、大きなキャンバス・フレームのフィルムストリップ・レイヤー切替を備えた詳細ステージが開きます。同名の外部パレット（.plt）は自動で対応付けて色を反映します（単体の SAD には後から .plt を追加できます）。</p>
+      <p class="rs-lead">旧540 / !C4（v0x65・0x66・0x68・0x69・新レイアウト）/ ENC_V1 など色々な形式の SAD を、1 ファイル = 1 カードの一覧で表示します（サムネイルは正面方向の代表フレーム）。ファイルをクリックすると ANM 一覧が開き、空の ANM は既定で非表示（ボタンで表示切替）。ANM をクリックすると、大きなキャンバス・フレームのフィルムストリップ・レイヤー切替を備えた詳細ステージが開きます。ANM 名は日本語の対応表で「日本語（韓国語の原名）」として表示します（対応表に無い名前は原名のまま。検索は日本語・韓国語の両方に対応）。同名の外部パレット（.plt）は自動で対応付けて色を反映します（単体の SAD には後から .plt を追加できます）。</p>
     </div>
   </div>
 
@@ -77,7 +77,7 @@
     </div>
     <div class="rs-filterbar" id="filterBar">
       <label class="rs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 기사, 걷기）" autocomplete="off">
+        <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 歩き, 待機）" autocomplete="off">
       </label>
       <div class="rs-chips" id="formatChips"></div>
       <div class="rs-filter-tail">
@@ -187,6 +187,7 @@
 <script src="../shared/js/renderer.js"></script>
 <script src="../shared/js/store.js"></script>
 <script src="../shared/js/scene.js"></script>
+<script src="../formats/anmNamesJa.js"></script>
 <script src="../formats/pltPalette.js"></script>
 <script src="../formats/sadC4-tables.js"></script>
 <script src="../formats/sadC4-v65-v66.js"></script>
