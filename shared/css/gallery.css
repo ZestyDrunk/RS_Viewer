@@ -243,10 +243,7 @@
 
 /* attachment panel */
 .rs-attach { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
-.rs-attach > summary { cursor: pointer; padding: 11px 14px; font-size: 13px; font-weight: 700; color: var(--ink-2); list-style: none; display: flex; align-items: center; gap: 8px; }
-.rs-attach > summary::-webkit-details-marker { display: none; }
-.rs-attach > summary::before { content: "▸"; color: var(--ink-3); font-size: 12px; transition: transform .12s; }
-.rs-attach[open] > summary::before { transform: rotate(90deg); }
+.rs-attach-head { padding: 11px 14px; font-size: 13px; font-weight: 700; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
 .rs-attach-count { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-dark); }
 .rs-attach-body { padding: 4px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
 .rs-attach-grid { display: grid; grid-template-columns: 1fr; gap: 6px 12px; }
