@@ -1,6 +1,6 @@
 /*
   RS_Viewer shared: SAD animation scene composition
-    - LINK チェーンされた ANM の合成 (PutMethod 0..11 / 実行時透過度 / AutoFadeOut)
+    - LINK (ゲームと同じ 1 段 + 安全策) された ANM の合成 (PutMethod 0..11 / 実行時透過度 / AutoFadeOut)
     - 追加SAD (武器・武器効果・盾・盾効果・攻撃効果・追加効果) の重ね合わせ (閲覧用)
     - 標準 ANM 番号の参考ラベル
   シーン座標は「anchor (基準点) = (0,0)、y 下方向」。返り値の anchorX/anchorY は
@@ -78,19 +78,57 @@ RS.SadScene = (() => {
   function validLink(x, model) {
     return Number.isInteger(x) && x >= 0 && x < model.animations.length && x !== 0xFFFF;
   }
+  // ゲーム (cANM::PutReg) は「メイン ANM + 直接の LinkAnm 1 件」だけを描く (リンク先のリンクは追わない)。
+  // さらにビューアでは、フレーム数・方向数が一致しないリンクは無視する (別ポーズが重なって壊れるのを防ぐ)。
   function linkChain(model, startIndex, useLink) {
-    const out = [], seen = new Set();
-    let i = startIndex;
-    while (Number.isInteger(i) && i >= 0 && i < model.animations.length && !seen.has(i)) {
-      seen.add(i);
-      const a = model.animations[i];
-      if (!a || !a.frameCount) break;
-      out.push(i);
-      if (useLink === false) break;
-      if (!validLink(a.linkAnm, model)) break;
-      i = a.linkAnm;
-    }
+    const out = [];
+    const a = model && model.animations && model.animations[startIndex];
+    if (!a || !a.frameCount) return out;
+    out.push(startIndex);
+    if (useLink === false) return out;
+    if (!validLink(a.linkAnm, model)) return out;
+    const b = model.animations[a.linkAnm];
+    if (!b || !b.frameCount) return out;
+    if (b.frameCount !== a.frameCount) return out;
+    if ((b.directCount || 0) !== (a.directCount || 0)) return out;
+    out.push(a.linkAnm);
     return out;
+  }
+
+  // スプライトの色レイヤーが「白マスク」(不透明画素のほぼ全部が白一色) かどうか。
+  // 例: 09_CH_Cos10.sad の #00..#13 は白一色のマスクで、色付きの絵は LINK 先 (#14..#27) にある。
+  // 判定結果は renderer ごと・スプライト番号ごとにキャッシュ (パレット切替でクリアされる)。
+  function colorLayerIsMask(renderer, sprite) {
+    if (!renderer || sprite === undefined || sprite === 0xFFFF) return false;
+    const cache = renderer._maskCache || (renderer._maskCache = new Map());
+    if (cache.has(sprite)) return cache.get(sprite);
+    let res = false;
+    try {
+      const layer = renderer.color(sprite);
+      if (layer && layer.canvas && layer.canvas.width && layer.canvas.height) {
+        const g = layer.canvas.getContext("2d", { willReadFrequently: true });
+        const d = g.getImageData(0, 0, layer.canvas.width, layer.canvas.height).data;
+        let n = 0, w = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] > 0) { n++; if (d[i] >= 235 && d[i + 1] >= 235 && d[i + 2] >= 235) w++; }
+        }
+        res = n > 0 && (w / n) >= 0.85;
+      }
+    } catch (e) { res = false; }
+    cache.set(sprite, res);
+    return res;
+  }
+
+  // LINK チェーンの解決 (1 段 + 白マスク上書き防止)。
+  // リンク先が白マスクでメインが色付きの場合は、色付きの上にマスク効果が乗って潰れるためリンクを無視する。
+  function resolveLinkChain(model, renderer, itemIndex, frame, dir, useLink) {
+    const chain = linkChain(model, itemIndex, useLink);
+    if (chain.length < 2 || !renderer) return chain;
+    const main = model.animations[itemIndex];
+    const sprMain = spriteForAnm(model, itemIndex, frame, dir);
+    const sprLink = spriteForAnm(model, main.linkAnm, frame, dir);
+    if (colorLayerIsMask(renderer, sprLink) && !colorLayerIsMask(renderer, sprMain)) return [itemIndex];
+    return chain;
   }
 
   // ---- PutMethod -----------------------------------------------------------------
@@ -211,7 +249,7 @@ RS.SadScene = (() => {
       color: d.color !== false, blend: d.blend !== false,
       shadow: d.shadow !== false, layer: d.layer !== false, rawBlend: !!d.rawBlend
     };
-    const chain = linkChain(model, o.itemIndex, d.link !== false);
+    const chain = resolveLinkChain(model, renderer, o.itemIndex, o.frame, o.dir, d.link !== false);
     const parts = chain.map(ai => {
       const anm = model.animations[ai];
       const sprite = spriteForAnm(model, ai, o.frame, o.dir);
@@ -254,7 +292,7 @@ RS.SadScene = (() => {
 
   return {
     PUT_METHODS, ATTACHMENT_KEYS, ATTACHMENT_LABELS, anmHint, eventFlags,
-    runtimeTransparency, anmOpacity, spriteForAnm, validLink, linkChain,
+    runtimeTransparency, anmOpacity, spriteForAnm, validLink, linkChain, colorLayerIsMask, resolveLinkChain,
     drawPutCanvas, attachmentFrameInfo, sceneOrder, composeFullScene, legacyFxChannel
   };
 })();

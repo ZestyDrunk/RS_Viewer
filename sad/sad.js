@@ -15,7 +15,7 @@
     { key: "rawBlend", label: "半透明α", title: "半透明層をαマスク (グレースケール) として表示" },
     { key: "shadow", label: "影", title: "影マスク" },
     { key: "layer", label: "輪郭", title: "輪郭レイヤー (outline / layer)" },
-    { key: "link", label: "LINK", title: "LinkAnm の連鎖を合成して表示" },
+    { key: "link", label: "LINK", title: "LinkAnm (ゲームと同じ 1 段) を合成して表示" },
     { key: "anchor", label: "基準点", title: "基準点と ReleasePos を表示" },
     { key: "info", label: "情報", title: "キャンバス左上の情報オーバーレイ" }
   ];
@@ -625,6 +625,32 @@
     return dc > 4 ? 4 : 0;
   }
 
+  // サムネイル用合成: ステージと同じ LINK ルール (1 段 + 安全策) を適用し、通常合成 (source-over) で描く。
+  // メインが白マスクでリンク先が色付きの場合は、白フチを避けるため色付きのリンク先だけを使う。
+  function composeThumbCanvas(model, renderer, anmIndex, dir, frame) {
+    const chain = SC.resolveLinkChain(model, renderer, anmIndex, frame, dir, true);
+    const layerOpts = { color: true, blend: true, rawBlend: false, shadow: false, layer: false };
+    let parts = chain.map(ai => {
+      const spr = SC.spriteForAnm(model, ai, frame, dir);
+      return { ai, spr, comp: renderer.compose(spr, layerOpts) };
+    });
+    if (parts.length >= 2 && SC.colorLayerIsMask(renderer, parts[0].spr) && !SC.colorLayerIsMask(renderer, parts[1].spr)) parts = [parts[1]];
+    const live = parts.filter(p => p.comp && !p.comp.empty);
+    if (!live.length) return null;
+    if (live.length === 1) return live[0].comp;
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const p of live) {
+      const c = p.comp;
+      l = Math.min(l, -c.anchorX); t = Math.min(t, -c.anchorY);
+      r = Math.max(r, c.canvas.width - c.anchorX); b = Math.max(b, c.canvas.height - c.anchorY);
+    }
+    const w = Math.max(1, Math.round(r - l)), hh = Math.max(1, Math.round(b - t));
+    const canvas = RS.Pixels.createCanvas(w, hh);
+    const g = canvas.getContext("2d"); g.imageSmoothingEnabled = false;
+    for (const p of live) { const c = p.comp; g.drawImage(c.canvas, Math.round(-c.anchorX - l), Math.round(-c.anchorY - t)); }
+    return { canvas, width: w, height: hh, anchorX: -l, anchorY: -t, empty: false };
+  }
+
   function scrollToCatalogTop() {
     const y = els.catalogSection.getBoundingClientRect().top + window.scrollY - 72;
     window.scrollTo(0, Math.max(0, y));
@@ -744,10 +770,9 @@
         if (myEntry.paletteResolved) tmp.setPalette(myEntry.paletteResolved);
         const dir = frontDirection(aa);
         const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, rIdx, dir);
-        const spr = SC.spriteForAnm(mm, rIdx, f0, dir);
-        const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
+        const comp = composeThumbCanvas(mm, tmp, rIdx, dir, f0);
         if (!cv.isConnected) return;
-        if (comp.empty) RS.Pixels.drawText(cv, "空フレーム");
+        if (!comp) RS.Pixels.drawText(cv, "空フレーム");
         else RS.Pixels.drawFit(cv.getContext("2d"), comp.canvas, TW, TH, { padding: 10, maxScale: 4 });
       } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "描画エラー", "#b3261e"); }
     });
@@ -906,10 +931,9 @@
           if (myItem.entry.paletteResolved) tmp.setPalette(myItem.entry.paletteResolved);
           const dir = frontDirection(aa);
           const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, myItem.anmIndex, dir);
-          const spr = SC.spriteForAnm(mm, myItem.anmIndex, f0, dir);
-          const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
+          const comp = composeThumbCanvas(mm, tmp, myItem.anmIndex, dir, f0);
           if (!cv.isConnected) return;
-          if (comp.empty) RS.Pixels.drawText(cv, "空フレーム");
+          if (!comp) RS.Pixels.drawText(cv, "空フレーム");
           else RS.Pixels.drawFit(cv.getContext("2d"), comp.canvas, TW, TH, { padding: 10, maxScale: 4 });
         } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "描画エラー", "#b3261e"); }
       });

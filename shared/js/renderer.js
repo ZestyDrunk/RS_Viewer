@@ -46,6 +46,7 @@ RS.Renderer = (() => {
       this.composed = new LRU(12);
       this._pal = null;
       this.paletteOverride = null;
+      this._maskCache = new Map(); // スプライトが白マスクかどうかの判定キャッシュ (パレット切替でクリア)
     }
 
     // 外部 .plt パレット (256 色の RGB555 配列) を適用する。null で SAD 埋め込みパレットに戻す。
@@ -56,6 +57,7 @@ RS.Renderer = (() => {
       this._pal = null;
       this.layers.clear();
       this.composed.clear();
+      this._maskCache.clear();
     }
 
     _is16() { const b = this.model.info.bpp; return b === 16 || b === 0x10; }
