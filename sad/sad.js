@@ -1366,10 +1366,11 @@
   function stepItem(delta) {
     const st = state.stage; if (!st) return;
     const valid = validCards();
+    if (valid.length <= 1) return;
     const i = valid.indexOf(st.card);
     if (i < 0) return;
-    const next = valid[i + delta];
-    if (!next) return;
+    // 先頭/末尾では反対端へループする (末尾の次 → 先頭、先頭の前 → 末尾)
+    const next = valid[(i + delta + valid.length) % valid.length];
     // 向き (preferredDir)・再生状態・拡大率/表示位置を次の ANM へ引き継ぐ
     openStage(state.filtered.indexOf(next), { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay), zoom: st.zoom, panX: st.panX, panY: st.panY } });
   }
@@ -1384,8 +1385,9 @@
     els.stagePos.textContent = (st.cardPos + 1) + " / " + state.filtered.length;
     const valid = validCards();
     const vi = valid.indexOf(st.card);
-    els.btnPrevItem.disabled = vi <= 0;
-    els.btnNextItem.disabled = vi < 0 || vi >= valid.length - 1;
+    // 前/次は端で行き止まりにせず反対端へループする (1 件以下のときだけ無効)
+    els.btnPrevItem.disabled = valid.length <= 1 || vi < 0;
+    els.btnNextItem.disabled = valid.length <= 1 || vi < 0;
     syncAnmNav(st, valid, vi);
   }
 
