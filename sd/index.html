@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SD ビューア — RS_Viewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c8442d'/%3E%3Crect x='10' y='10' width='12' height='12' rx='2' fill='%23fff5ef' transform='rotate(45 16 16)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../shared/css/base.css">
+<link rel="stylesheet" href="../shared/css/gallery.css">
+</head>
+<body data-page="sd">
+<header class="rs-nav">
+  <div class="rs-nav-inner">
+    <a class="rs-brand" href="../index.html" aria-label="RS_Viewer ポータル">
+      <span class="rs-logo" aria-hidden="true"></span>
+      <span class="rs-brand-text"><span class="rs-brand-name">RS_Viewer</span><span class="rs-brand-sub">RED STONE ASSET CATALOG</span></span>
+    </a>
+    <nav class="rs-nav-links" aria-label="ビューア">
+      <a class="rs-nav-link" href="../index.html"><span class="rs-nav-dot"></span>ポータル</a>
+      <a class="rs-nav-link" href="../sad/index.html"><span class="rs-nav-dot"></span>SAD</a>
+      <a class="rs-nav-link is-active" href="index.html" aria-current="page"><span class="rs-nav-dot"></span>SD</a>
+      <a class="rs-nav-link" href="../smi/index.html"><span class="rs-nav-dot"></span>SMI</a>
+      <a class="rs-nav-link" href="../asset/index.html"><span class="rs-nav-dot"></span>Asset</a>
+      <a class="rs-nav-link" href="../images/index.html"><span class="rs-nav-dot"></span>画像</a>
+    </nav>
+  </div>
+</header>
+
+<main class="rs-page" id="page">
+  <div class="rs-head">
+    <div class="rs-head-main">
+      <div class="rs-eyebrow">SD</div>
+      <h1>SD スプライトバンクビューア</h1>
+      <p class="rs-lead">Interface や event 配下の .sd スプライトバンク（旧540系）を、全スプライトのグリッド一覧で表示します。16bpp alpha 層・影・輪郭マスクにも対応し、カードをクリックすると拡大ビューアが開きます。</p>
+    </div>
+  </div>
+
+  <section id="dropSection">
+    <div class="rs-dropzone" id="dropzone">
+      <div class="rs-drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M13 17h8M17 13v8"/></svg>
+      </div>
+      <div class="rs-drop-title">SD ファイルをドロップ</div>
+      <div class="rs-drop-desc">.sd ファイル、または Data フォルダーごとドロップできます。読み込むと全スプライトをグリッド一覧で表示します。</div>
+      <div class="rs-drop-actions">
+        <button class="rs-btn is-primary is-lg" id="btnPick" type="button">SD ファイルを開く</button>
+        <button class="rs-btn is-lg" id="btnPickFolder" type="button">フォルダーを開く</button>
+      </div>
+      <div class="rs-drop-hints"><span>対象: .sd</span><span>・</span><span>8/16bpp RLE</span><span>・</span><span>16bpp alpha 層 / shadow / outline (absent block 救済あり)</span></div>
+    </div>
+    <div class="rs-panel rs-progress-card rs-hidden" id="progressCard">
+      <div class="rs-progress-head"><span class="rs-progress-label" id="progressLabel">読み込み中…</span><span class="rs-progress-sub" id="progressSub"></span></div>
+      <div class="rs-progress-bar"><div class="rs-progress-fill" id="progressFill"></div></div>
+    </div>
+  </section>
+
+  <section id="catalogSection" hidden>
+    <div class="rs-summary">
+      <div class="rs-summary-stats" id="summaryStats"></div>
+      <div class="rs-summary-actions">
+        <button class="rs-btn is-sm" id="btnAdd" type="button">SD を追加</button>
+        <button class="rs-btn is-sm" id="btnAddFolder" type="button">フォルダーを追加</button>
+        <button class="rs-btn is-sm is-danger" id="btnClear" type="button">クリア</button>
+      </div>
+    </div>
+    <div class="rs-filechips" id="fileChips"></div>
+    <div class="rs-filterbar">
+      <label class="rs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input class="rs-input" id="searchInput" type="search" placeholder="スプライト番号・サイズ・ファイル名で絞り込み（例: 12, 120x80）" autocomplete="off">
+      </label>
+      <div class="rs-filter-tail">
+        <label class="rs-ctrl-label" for="pageSizeSelect">表示数</label>
+        <select class="rs-select" id="pageSizeSelect" aria-label="1ページの表示数">
+          <option value="60">60</option><option value="120" selected>120</option><option value="240">240</option><option value="480">480</option>
+        </select>
+      </div>
+    </div>
+    <div class="rs-result-info" id="resultInfo"></div>
+    <div class="rs-grid" id="grid"></div>
+    <div class="rs-empty rs-hidden" id="emptyMsg">該当するスプライトがありません。</div>
+    <div id="pager"></div>
+  </section>
+</main>
+
+<footer class="rs-footer">
+  <div class="rs-footer-inner"><span>RS_Viewer — 閲覧専用ビューア（編集・保存機能はありません）</span><span>クリックで拡大表示 / レイヤー切替はビューア内のボタンで</span></div>
+</footer>
+
+<script src="../shared/js/dom.js"></script>
+<script src="../shared/js/binary.js"></script>
+<script src="../shared/js/pixels.js"></script>
+<script src="../shared/js/sniff.js"></script>
+<script src="../shared/js/files.js"></script>
+<script src="../shared/js/handoff.js"></script>
+<script src="../shared/js/ui.js"></script>
+<script src="../shared/js/thumbs.js"></script>
+<script src="../shared/js/viewport.js"></script>
+<script src="../base540/base540.js"></script>
+<script src="../shared/js/renderer.js"></script>
+<script src="../shared/js/store.js"></script>
+<script src="../formats/sd540.js"></script>
+<script src="sd.js"></script>
+</body>
+</html>

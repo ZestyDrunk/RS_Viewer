@@ -1,0 +1,159 @@
+/* RS_Viewer shared: UI parts (toast, drop zone wiring, file picker, modal, pager, badges) */
+window.RS = window.RS || {};
+RS.UI = (() => {
+  "use strict";
+  const { el, clear } = RS.DOM;
+
+  // ---- toast (non-blocking; never alert()) -----------------------------------
+  let toastHost = null;
+  function toast(message, kind, ms) {
+    if (!toastHost) {
+      toastHost = el("div", { class: "rs-toasts", attrs: { "aria-live": "polite" } });
+      document.body.appendChild(toastHost);
+    }
+    const t = el("div", { class: "rs-toast" + (kind ? " is-" + kind : ""), text: String(message) });
+    toastHost.appendChild(t);
+    const life = ms == null ? 2800 : ms;
+    setTimeout(() => { t.classList.add("is-leaving"); setTimeout(() => { if (t.parentNode) t.parentNode.removeChild(t); }, 260); }, life);
+  }
+
+  // ---- drag & drop (drop anywhere on the page) --------------------------------
+  function wireDrop(zone, onDataTransfer) {
+    let depth = 0;
+    const hasFiles = e => {
+      const dt = e.dataTransfer;
+      if (!dt) return false;
+      if (dt.types && Array.from(dt.types).indexOf("Files") >= 0) return true;
+      return !!(dt.files && dt.files.length);
+    };
+    const clearState = () => { depth = 0; if (zone) zone.classList.remove("is-dragover"); document.body.classList.remove("is-dragging-files"); };
+    window.addEventListener("dragenter", e => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth++;
+      if (zone) zone.classList.add("is-dragover");
+      document.body.classList.add("is-dragging-files");
+    });
+    window.addEventListener("dragover", e => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    });
+    window.addEventListener("dragleave", e => {
+      if (!hasFiles(e)) return;
+      if (e.relatedTarget === null) { clearState(); return; }
+      depth = Math.max(0, depth - 1);
+      if (depth === 0 && zone) zone.classList.remove("is-dragover");
+    });
+    window.addEventListener("drop", e => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      clearState();
+      onDataTransfer(e.dataTransfer);
+    });
+  }
+
+  // ---- file pickers ---------------------------------------------------------------
+  function pickFiles(opts) {
+    const o = opts || {};
+    return new Promise(resolve => {
+      const input = el("input", { type: "file", style: { display: "none" }, attrs: { "aria-hidden": "true" } });
+      if (o.multiple !== false) input.multiple = true;
+      if (o.accept) input.accept = o.accept;
+      if (o.directory) { input.webkitdirectory = true; input.setAttribute("webkitdirectory", ""); }
+      input.addEventListener("change", () => {
+        const files = input.files ? Array.from(input.files) : [];
+        if (input.parentNode) input.parentNode.removeChild(input);
+        resolve(files);
+      });
+      input.addEventListener("cancel", () => {
+        if (input.parentNode) input.parentNode.removeChild(input);
+        resolve([]);
+      });
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+
+  // ---- badges -----------------------------------------------------------------------
+  const BADGE = {
+    OLD540: ["旧540", "b540"], C4: ["!C4", "bc4"], ENC_V1: ["ENC_V1", "benc"],
+    SD: ["SD", "bsd"], SMI: ["SMI", "bsmi"], RAWASST: ["ASSET", "basset"],
+    IMAGE: ["画像", "bimg"], ERROR: ["エラー", "berr"], PLAIN: ["—", "bplain"]
+  };
+  function badgeEl(text, cls) { return el("span", { class: "rs-badge rs-b-" + (cls || "bplain"), text }); }
+  function formatBadge(kind, textOverride) {
+    const b = BADGE[kind] || BADGE.PLAIN;
+    return badgeEl(textOverride || b[0], b[1]);
+  }
+
+  // ---- modal ------------------------------------------------------------------------
+  const openModals = [];
+  function openModal(opts) {
+    const o = opts || {};
+    const titleEl = el("h2", { class: "rs-modal-title", text: o.title || "" });
+    const subEl = el("p", { class: "rs-modal-sub", text: o.subtitle || "" });
+    const bodyEl = el("div", { class: "rs-modal-body" });
+    const footEl = el("div", { class: "rs-modal-foot" });
+    const closeBtn = el("button", { class: "rs-btn rs-btn-ghost rs-modal-close", type: "button", text: "✕ 閉じる", on: { click: () => ctrl.close() } });
+    const dialog = el("div", { class: "rs-modal rs-modal-" + (o.size || "md"), attrs: { role: "dialog", "aria-modal": "true" } },
+      el("header", { class: "rs-modal-head" }, el("div", { class: "rs-modal-titles" }, titleEl, subEl), closeBtn),
+      bodyEl, footEl);
+    const backdrop = el("div", { class: "rs-modal-backdrop" }, dialog);
+    backdrop.addEventListener("mousedown", e => { if (e.target === backdrop) ctrl.close(); });
+    let closed = false;
+    const ctrl = {
+      backdrop, dialog, body: bodyEl, footer: footEl,
+      setTitle(t, sub) { titleEl.textContent = t || ""; subEl.textContent = sub || ""; },
+      close() {
+        if (closed) return; closed = true;
+        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+        const i = openModals.indexOf(ctrl); if (i >= 0) openModals.splice(i, 1);
+        if (!openModals.length) document.body.classList.remove("rs-modal-open");
+        if (o.onClose) { try { o.onClose(); } catch (e) { console.warn(e); } }
+      }
+    };
+    document.body.appendChild(backdrop);
+    document.body.classList.add("rs-modal-open");
+    openModals.push(ctrl);
+    return ctrl;
+  }
+
+  // ---- pager ------------------------------------------------------------------------
+  function pager(container, o) {
+    clear(container);
+    const pages = Math.max(1, o.pageCount | 0), page = Math.min(pages, Math.max(1, o.page | 0));
+    if (pages <= 1) return;
+    container.classList.add("rs-pager");
+    const btn = (label, target, opt) => {
+      const b = el("button", { class: "rs-page-btn" + ((opt && opt.cls) ? " " + opt.cls : ""), type: "button", text: label });
+      if (opt && opt.disabled) b.disabled = true;
+      if (opt && opt.current) b.setAttribute("aria-current", "page");
+      if (!opt || !opt.disabled) b.addEventListener("click", () => { if (target !== page) o.onChange(target); });
+      return b;
+    };
+    container.appendChild(btn("‹ 前へ", page - 1, { cls: "rs-page-nav", disabled: page <= 1 }));
+    const set = new Set([1, pages, page - 2, page - 1, page, page + 1, page + 2]);
+    const nums = Array.from(set).filter(n => n >= 1 && n <= pages).sort((a, b) => a - b);
+    let prev = 0;
+    for (const n of nums) {
+      if (prev && n - prev > 1) container.appendChild(el("span", { class: "rs-page-gap", text: "…" }));
+      container.appendChild(btn(String(n), n, { current: n === page, cls: n === page ? "is-current" : "" }));
+      prev = n;
+    }
+    container.appendChild(btn("次へ ›", page + 1, { cls: "rs-page-nav", disabled: page >= pages }));
+    container.appendChild(el("span", { class: "rs-page-info", text: page + " / " + pages + " ページ" }));
+  }
+
+  function scrollToEl(container, target, axis) {
+    // Scroll only along one axis so the page itself does not jump.
+    if (!container || !target) return;
+    if (axis === "x") {
+      const left = target.offsetLeft, right = left + target.offsetWidth;
+      const sl = container.scrollLeft, sr = sl + container.clientWidth;
+      if (left < sl) container.scrollLeft = Math.max(0, left - 16);
+      else if (right > sr) container.scrollLeft = right - container.clientWidth + 16;
+    }
+  }
+
+  return { toast, wireDrop, pickFiles, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl };
+})();

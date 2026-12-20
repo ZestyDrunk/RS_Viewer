@@ -1,0 +1,842 @@
+/* RS_Viewer — RAWASST .asset ビューア ページロジック
+   texture / animation_texture / ui を遅延読込 (メタは先頭スライス、画素は表示時に読込) で閲覧する。 */
+(() => {
+  "use strict";
+  const { $, el, clear, fmtBytes, fmtInt, debounce, clamp } = RS.DOM;
+  const RA = RS.Formats.RawAsst;
+  const TW = 220, TH = 165;
+  const TYPE_LABEL = { texture: "テクスチャ", animation_texture: "アニメーション", ui: "UIシーン" };
+
+  function makeCache(budget) {
+    return {
+      budget, bytes: 0, map: new Map(),
+      get(key) { const v = this.map.get(key); if (!v) return null; this.map.delete(key); this.map.set(key, v); return v; },
+      put(key, canvas, bytes) {
+        if (this.map.has(key)) { this.bytes -= this.map.get(key).bytes; this.map.delete(key); }
+        this.map.set(key, { canvas, bytes }); this.bytes += bytes;
+        while (this.bytes > this.budget && this.map.size > 1) {
+          const k0 = this.map.keys().next().value; this.bytes -= this.map.get(k0).bytes; this.map.delete(k0);
+        }
+      },
+      clear() { this.map.clear(); this.bytes = 0; }
+    };
+  }
+
+  const state = {
+    files: new Map(), order: [], cards: [], filtered: [], query: "", category: "all", page: 1, pageSize: 48,
+    thumbs: null, busy: false, savedScrollY: 0,
+    texSmall: makeCache(64 * 1024 * 1024), texFull: makeCache(320 * 1024 * 1024), texPending: new Map(),
+    vp: null, stage: null
+  };
+  const els = {};
+
+  function init() {
+    ["pageHead", "dropSection", "dropzone", "btnPickAsset", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
+     "catalogSection", "summaryStats", "btnAddAsset", "btnAddFolder", "btnClear", "searchInput", "categoryChips",
+     "resultInfo", "grid", "emptyMsg", "pager",
+     "stageSection", "btnBack", "stageBadges", "stageTitle", "stageSub", "assetStageWrap", "assetCanvas", "assetMsg",
+     "btnZoomOut", "btnZoomIn", "btnFit", "zoomLabel", "animGroup", "btnPlay", "btnPrevFrame", "frameLabel", "btnNextFrame",
+     "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo"].forEach(id => { els[id] = $(id); });
+    state.thumbs = new RS.Thumbs();
+
+    els.btnPickAsset.addEventListener("click", () => pick(false));
+    els.btnPickFolder.addEventListener("click", () => pick(true));
+    els.btnAddAsset.addEventListener("click", () => pick(false));
+    els.btnAddFolder.addEventListener("click", () => pick(true));
+    els.btnClear.addEventListener("click", clearAll);
+    els.searchInput.addEventListener("input", debounce(() => { state.query = els.searchInput.value; state.page = 1; applyFilter(); }, 140));
+    RS.UI.wireDrop(els.dropzone, handleDrop);
+
+    els.btnBack.addEventListener("click", backToCatalog);
+    els.btnZoomOut.addEventListener("click", () => { if (state.vp) state.vp.zoomStep(-1); });
+    els.btnZoomIn.addEventListener("click", () => { if (state.vp) state.vp.zoomStep(1); });
+    els.btnFit.addEventListener("click", () => { if (state.vp) state.vp.fit(); });
+    els.btnPlay.addEventListener("click", togglePlay);
+    els.btnPrevFrame.addEventListener("click", () => stepStageFrame(-1));
+    els.btnNextFrame.addEventListener("click", () => stepStageFrame(1));
+    els.bgSelect.addEventListener("change", () => { if (state.vp) state.vp.setBackground(els.bgSelect.value); });
+
+    RS.Handoff.purgeOld();
+    RS.Handoff.takeFromLocation().then(value => {
+      if (!value || !value.files || !value.files.length) return;
+      const entries = value.files.map(f => ({
+        file: RS.Files.fileFromBuffer(f.name, f.buffer), name: f.name, path: f.path || f.name, rel: f.rel || f.path || f.name,
+        size: f.buffer.byteLength, ext: RS.Files.extOf(f.name)
+      }));
+      loadEntries(entries, false);
+    });
+  }
+
+  function pick(folder) {
+    const opts = folder ? { directory: true } : { accept: ".asset", multiple: true };
+    RS.UI.pickFiles(opts).then(files => { if (files.length) loadEntries(RS.Files.fromFileList(files), folder); });
+  }
+
+  async function handleDrop(dt) {
+    if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+    const entries = await RS.Files.collectFromDrop(dt);
+    const strict = entries.some(e => e.path.indexOf("/") >= 0);
+    loadEntries(entries, strict);
+  }
+
+  function keyOfEntry(e) {
+    return RA.normalizeRef(e.path || e.name) || e.name;
+  }
+
+  async function loadEntries(rawEntries, strict) {
+    if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+    let list = rawEntries;
+    if (strict) list = list.filter(e => e.ext === "asset");
+    const seen = new Set();
+    list = list.filter(e => {
+      const k = keyOfEntry(e);
+      if (state.files.has(k) || seen.has(k)) return false;
+      seen.add(k); return true;
+    });
+    if (!list.length) { RS.UI.toast(strict ? ".asset ファイルが見つかりません" : "読み込めるファイルがありません"); return; }
+
+    state.busy = true;
+    els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
+    let ok = 0, err = 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      els.progressFill.style.width = Math.round((i / list.length) * 100) + "%";
+      els.progressLabel.textContent = "読み込み中: " + (e.rel || e.name);
+      els.progressSub.textContent = (i + 1) + " / " + list.length;
+      if (i % 4 === 0) await new Promise(r => setTimeout(r, 0));
+      const key = keyOfEntry(e);
+      const entry = {
+        path: key, name: RS.Bin.baseName(e.name || e.rel || e.path), rel: e.rel, size: e.size,
+        ref: RS.Files.entryToRef(e), type: "", error: null, version: 0, meta: null, spec: null, anim: null, uiRoot: null
+      };
+      try {
+        const head = new Uint8Array(await e.file.slice(0, Math.min(64, e.size)).arrayBuffer());
+        const sn = RS.Sniff.detectHead(head, e.size, e.name);
+        if (sn.kind !== "RAWASST") {
+          throw new Error(sn.kind === "UNKNOWN" ? "RAWASST ファイルではありません [先頭: " + sn.headHex + "]" : sn.label + " 形式です（RAWASST ではありません）");
+        }
+        const meta = await RA.loadMetaFromRef(entry.ref);
+        entry.version = meta.version; entry.meta = meta.meta; entry.type = meta.type;
+        entry.payloadOffset = meta.payloadOffset; entry.payloadLength = meta.payloadLength;
+        if (meta.type === "texture") {
+          entry.spec = RA.textureSpec({ meta: meta.meta, bytes: { length: meta.payloadLength } });
+        } else if (meta.type === "animation_texture" || meta.type === "ui") {
+          if (meta.payloadLength > 0) {
+            const raw = await entry.ref.read(meta.payloadOffset, meta.payloadOffset + meta.payloadLength);
+            const payload = RA.msgpack(new Uint8Array(raw));
+            if (meta.type === "animation_texture") {
+              const frames = Array.isArray(payload && payload.frames) ? payload.frames : [];
+              entry.anim = {
+                frames: frames.map(f => RA.normalizeRef(f && f.texture && f.texture.lastKnownPath || "")).filter(Boolean),
+                frameRate: Number(payload && payload.frameRate) || 10, payload
+              };
+            } else entry.uiRoot = payload;
+          } else entry.error = "ペイロードが空です";
+        }
+        ok++;
+      } catch (ex) { entry.error = String(ex.message || ex); err++; }
+      state.files.set(key, entry); state.order.push(key);
+    }
+    els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
+    state.busy = false;
+    rebuildIndex();
+    RS.UI.toast(ok + " ファイルを読み込みました" + (err ? "（エラー " + err + " 件）" : ""), err ? "info" : "success");
+  }
+
+  function clearAll() {
+    stopStagePlayback();
+    if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
+    state.stage = null;
+    if (state.vp) state.vp.setContent(null);
+    state.thumbs.reset();
+    state.files.clear(); state.order = []; state.cards = []; state.filtered = [];
+    state.query = ""; state.category = "all"; state.page = 1;
+    state.texSmall.clear(); state.texFull.clear(); state.texPending.clear();
+    els.searchInput.value = "";
+    els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
+    els.pageHead.hidden = false;
+    clear(els.grid); clear(els.categoryChips);
+    RS.UI.toast("一覧をクリアしました");
+  }
+
+  // ---- index / cards ---------------------------------------------------------------
+  function categoryOf(e) {
+    if (e.error) return "error";
+    if (e.type === "ui") return "ui";
+    if (e.type === "animation_texture") return "animation";
+    if (e.type === "texture") return "texture";
+    return "other";
+  }
+  function typeLabelOf(e) { return e.error ? "エラー" : (TYPE_LABEL[e.type] || e.type || "不明"); }
+  function typeBadge(e) {
+    if (e.error) return RS.UI.badgeEl("エラー", "berr");
+    if (e.type === "texture") return RS.UI.badgeEl("テクスチャ", "bimg");
+    if (e.type === "animation_texture") return RS.UI.badgeEl("アニメーション", "bc4");
+    if (e.type === "ui") return RS.UI.badgeEl("UIシーン", "bsd");
+    return RS.UI.badgeEl(e.type || "不明", "bplain");
+  }
+
+  function rebuildIndex() {
+    for (const e of state.files.values()) { e.isFrameChild = false; e.parentPath = null; }
+    const lowerMap = new Map();
+    for (const k of state.files.keys()) lowerMap.set(k.toLowerCase(), k);
+    for (const e of state.files.values()) {
+      if (e.error || e.type !== "texture") continue;
+      const m = /^(.*\/)?([^/]+)_frames\/[^/]+\.asset$/i.exec(e.path);
+      if (!m) continue;
+      const dir = m[1] || "";
+      const parentWant = (dir + m[2] + ".asset").toLowerCase();
+      const pk = lowerMap.get(parentWant);
+      const parent = pk ? state.files.get(pk) : null;
+      if (parent && !parent.error && parent.type === "animation_texture") { e.isFrameChild = true; e.parentPath = parent.path; }
+    }
+    const cards = [];
+    for (const e of state.files.values()) {
+      if (e.isFrameChild) continue;
+      cards.push({ entry: e });
+    }
+    cards.sort((a, b) => {
+      const ea = a.entry, eb = b.entry;
+      if (!!ea.error !== !!eb.error) return ea.error ? 1 : -1;
+      return ea.path.localeCompare(eb.path, undefined, { numeric: true, sensitivity: "base" });
+    });
+    state.cards = cards;
+    rebuildChips();
+    applyFilter();
+  }
+
+  function rebuildChips() {
+    const box = els.categoryChips;
+    clear(box);
+    const counts = { all: 0, ui: 0, animation: 0, texture: 0, other: 0, error: 0 };
+    for (const c of state.cards) { counts.all++; counts[categoryOf(c.entry)]++; }
+    const defs = [["all", "すべて"], ["ui", "UIシーン"], ["animation", "アニメーション"], ["texture", "テクスチャ"]];
+    if (counts.other) defs.push(["other", "その他"]);
+    if (counts.error) defs.push(["error", "エラー"]);
+    for (const [val, label] of defs) {
+      const b = el("button", { class: "rs-chip" + (state.category === val ? " is-active" : ""), type: "button" },
+        label, el("span", { class: "rs-chip-count", text: fmtInt(counts[val]) }));
+      b.addEventListener("click", () => { state.category = val; state.page = 1; rebuildChips(); applyFilter(); });
+      box.appendChild(b);
+    }
+    const valid = counts.all - counts.error;
+    const totalFiles = state.files.size;
+    els.summaryStats.replaceChildren(
+      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(valid) }), " アセット"),
+      el("span", { class: "rs-stat-sep" }),
+      el("span", { text: "UI " + counts.ui + " / アニメ " + counts.animation + " / テクスチャ " + counts.texture }),
+      el("span", { class: "rs-stat-sep" }),
+      el("span", { text: "読み込みファイル " + fmtInt(totalFiles) + " 件" + (counts.error ? "（エラー " + counts.error + "）" : "") })
+    );
+  }
+
+  function applyFilter() {
+    const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    state.filtered = state.cards.filter(c => {
+      const e = c.entry;
+      const cat = categoryOf(e);
+      if (state.category !== "all" && cat !== state.category) return false;
+      if (!tokens.length) return true;
+      let hay = e.path + " " + e.name + " " + typeLabelOf(e) + " " + (e.error || "");
+      if (e.spec) hay += " " + e.spec.width + "x" + e.spec.height + " " + e.spec.width + "×" + e.spec.height;
+      if (e.anim) hay += " " + e.anim.frames.length + " frames";
+      return tokens.every(t => hay.toLowerCase().indexOf(t) >= 0);
+    });
+    state.page = 1;
+    renderCatalog();
+  }
+
+  // ---- path resolution & texture loading ------------------------------------------------
+  function resolvePath(refPath) {
+    const norm = RA.normalizeRef(refPath);
+    if (!norm) return null;
+    if (state.files.has(norm)) return norm;
+    const suffix = "/" + norm;
+    for (const k of state.files.keys()) if (k.endsWith(suffix)) return k;
+    const base = norm.split("/").pop();
+    let found = null, count = 0;
+    for (const k of state.files.keys()) { if (k === base || k.endsWith("/" + base)) { found = k; count++; } }
+    return count === 1 ? found : null;
+  }
+
+  function thumbScaleForSpec(spec) { return Math.max(0.02, Math.min(1, 440 / Math.max(spec.width, spec.height))); }
+
+  async function getTextureCanvas(path, scale, kind) {
+    const e = state.files.get(path);
+    if (!e || e.error || e.type !== "texture") return null;
+    const s = Math.max(0.01, Math.min(1, scale));
+    const cache = kind === "full" ? state.texFull : state.texSmall;
+    const key = path + "|" + s.toFixed(3);
+    const hit = cache.get(key);
+    if (hit) return hit.canvas;
+    const pkey = kind + "|" + key;
+    if (state.texPending.has(pkey)) return await state.texPending.get(pkey);
+    const pr = (async () => {
+      const buf = await e.ref.readFull();
+      const asset = RA.parse(buf);
+      if (asset.type !== "texture") throw new Error("テクスチャではありません: " + path);
+      const res = RA.decodeTexture(asset, { scale: s });
+      cache.put(key, res.canvas, res.dispW * res.dispH * 4);
+      return res.canvas;
+    })();
+    state.texPending.set(pkey, pr);
+    try { return await pr; } finally { state.texPending.delete(pkey); }
+  }
+
+  function getAnimForScene(ref) {
+    const p = resolvePath(ref);
+    const e = p ? state.files.get(p) : null;
+    if (!e || e.error || e.type !== "animation_texture") return null;
+    if (!e.anim) return { frames: [], frameRate: 10, path: p };
+    return { frames: e.anim.frames.slice(), frameRate: e.anim.frameRate, path: p };
+  }
+
+  function combinedRoots(path) {
+    const e = state.files.get(path);
+    if (!e || e.error || e.type !== "ui" || !e.uiRoot) return [];
+    const base = RS.Bin.baseName(path).toLowerCase();
+    const otherName = base === "login.asset" ? "UI/LoginBg.asset" : (base === "loginbg.asset" ? "UI/Login.asset" : null);
+    if (otherName) {
+      const op = resolvePath(otherName);
+      const oe = op ? state.files.get(op) : null;
+      if (oe && !oe.error && oe.type === "ui" && oe.uiRoot) {
+        return base === "login.asset" ? [oe.uiRoot, e.uiRoot] : [e.uiRoot, oe.uiRoot];
+      }
+    }
+    return [e.uiRoot];
+  }
+
+  async function renderUiToCanvas(path, frameIndex, scale, kind) {
+    const roots = combinedRoots(path);
+    const w = Math.max(1, Math.round(1920 * scale)), h = Math.max(1, Math.round(1080 * scale));
+    const canvas = RS.Pixels.createCanvas(w, h);
+    const ctx = canvas.getContext("2d");
+    const res = await RA.renderUiScene(roots, ctx, {
+      scale, frameIndex, smooth: true,
+      getAnim: async ref => getAnimForScene(ref),
+      getTex: async ref => {
+        const p = resolvePath(ref);
+        if (!p) return null;
+        try { return await getTextureCanvas(p, scale, kind); } catch (e) { return null; }
+      }
+    });
+    return { canvas, anims: res.anims, missing: res.missing, roots };
+  }
+
+  async function computeUiAnimInfo(roots) {
+    const refs = RA.animationSources(roots);
+    const sources = [];
+    let maxFrames = 0, fps = 0;
+    for (const ref of refs) {
+      const p = resolvePath(ref);
+      const e = p ? state.files.get(p) : null;
+      if (e && !e.error && e.type === "animation_texture" && e.anim && e.anim.frames.length) {
+        sources.push({ ref, path: p, frames: e.anim.frames.length, fps: e.anim.frameRate, ok: true });
+        maxFrames = Math.max(maxFrames, e.anim.frames.length);
+        fps = Math.max(fps, e.anim.frameRate || 0);
+      } else sources.push({ ref, path: null, frames: 0, fps: 0, ok: false });
+    }
+    return { sources, maxFrames, fps: fps || 10 };
+  }
+
+  function drawTag(ctx, text, w, h) {
+    ctx.save();
+    ctx.font = "600 11px 'Segoe UI', 'Yu Gothic UI', sans-serif";
+    const tw = ctx.measureText(text).width;
+    const bw = tw + 14, bh = 20, x = 8, y = h - bh - 8;
+    ctx.fillStyle = "rgba(249, 237, 213, .95)"; ctx.strokeStyle = "#e2c58e"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, bw, bh, 6); else ctx.rect(x, y, bw, bh);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#71490a"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    ctx.fillText(text, x + 7, y + bh / 2 + 0.5);
+    ctx.restore();
+  }
+
+  // ---- catalog ---------------------------------------------------------------------------
+  function renderCatalog() {
+    els.catalogSection.hidden = false; els.dropSection.hidden = true; els.stageSection.hidden = true;
+    const list = state.filtered;
+    const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
+    state.page = clamp(state.page, 1, pageCount);
+    const start = (state.page - 1) * state.pageSize;
+    const items = list.slice(start, start + state.pageSize);
+
+    state.thumbs.reset();
+    clear(els.grid);
+
+    if (!items.length) {
+      els.emptyMsg.textContent = state.files.size ? "該当する Asset がありません。" : ".asset ファイルがありません。";
+      els.emptyMsg.classList.remove("rs-hidden");
+      els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
+      const po = { page: 1, pageCount: 1, onChange: () => {} };
+      RS.UI.pager(els.pager, po);
+      return;
+    }
+    els.emptyMsg.classList.add("rs-hidden");
+    els.resultInfo.replaceChildren(
+      el("span", { text: fmtInt(list.length) + " 件中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, list.length)) + " を表示" }),
+      el("span", { text: "クリックすると詳細ビュー（シーン描画・アニメ再生・配置ツリー）を開きます" })
+    );
+
+    const frag = document.createDocumentFragment();
+    for (let k = 0; k < items.length; k++) {
+      const e = items[k].entry;
+      const cv = e.error ? null : el("canvas", { width: TW, height: TH });
+      const thumb = e.error ? el("div", { class: "rs-card-thumb" }, el("div", { class: "rs-error-mark", text: "!" })) : el("div", { class: "rs-card-thumb" }, cv);
+      const title = el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-label", text: e.name }));
+      const meta = el("div", { class: "rs-card-meta" }, typeBadge(e));
+      if (!e.error) {
+        if (e.type === "texture" && e.spec) meta.append(el("span", { text: e.spec.width + "×" + e.spec.height }), el("span", { class: "rs-card-note", text: "· " + (e.spec.alphaMode || "BGRA8") }));
+        else if (e.type === "animation_texture" && e.anim) meta.append(el("span", { text: e.anim.frames.length + " フレーム" }), el("span", { class: "rs-card-note", text: "· " + e.anim.frameRate + " fps" }));
+        else if (e.type === "ui") meta.append(el("span", { text: "1920×1080" }));
+      }
+      const card = el("button", { class: "rs-card" + (e.error ? " is-error" : ""), type: "button" },
+        thumb, el("div", { class: "rs-card-body" }, title, el("div", { class: "rs-card-file", text: e.error ? e.error : e.path }), meta));
+      card.title = e.error ? e.path + "\n" + e.error : e.path + "\n" + typeLabelOf(e);
+      card.addEventListener("click", () => {
+        if (e.error) RS.UI.toast(e.error, "error", 3600);
+        else openStage(e.path);
+      });
+      frag.appendChild(card);
+
+      if (cv) {
+        const myEntry = e;
+        state.thumbs.observe(card, async () => {
+          if (cv.dataset.done) return;
+          cv.dataset.done = "1";
+          try {
+            if (myEntry.type === "texture") {
+              const tex = await getTextureCanvas(myEntry.path, thumbScaleForSpec(myEntry.spec), "small");
+              if (!tex) throw new Error("no texture");
+              if (!cv.isConnected) return;
+              const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
+              RS.Pixels.drawFit(g, tex, TW, TH, { padding: 10, maxScale: 4 });
+            } else if (myEntry.type === "animation_texture") {
+              const frames = myEntry.anim ? myEntry.anim.frames : [];
+              if (!frames.length) { if (cv.isConnected) RS.Pixels.drawText(cv, "フレームなし"); return; }
+              const fp = resolvePath(frames[0]); const fe = fp ? state.files.get(fp) : null;
+              if (!fe || fe.error || fe.type !== "texture") { if (cv.isConnected) RS.Pixels.drawText(cv, "参照テクスチャ未選択"); return; }
+              const tex = await getTextureCanvas(fp, thumbScaleForSpec(fe.spec), "small");
+              if (!cv.isConnected) return;
+              const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
+              RS.Pixels.drawFit(g, tex, TW, TH, { padding: 10, maxScale: 4 });
+            } else if (myEntry.type === "ui") {
+              const res = await renderUiToCanvas(myEntry.path, 0, 0.25, "small");
+              if (!cv.isConnected) return;
+              const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
+              RS.Pixels.drawFit(g, res.canvas, TW, TH, { padding: 4, maxScale: 4 });
+              if (res.missing.length) drawTag(g, "参照未選択 " + res.missing.length, TW, TH);
+            } else {
+              if (cv.isConnected) RS.Pixels.drawText(cv, "プレビュー未対応");
+            }
+          } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "読込失敗", "#b3261e"); }
+        });
+      }
+    }
+    els.grid.appendChild(frag);
+    const pagerOpts = { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); window.scrollTo(0, Math.max(0, els.catalogSection.getBoundingClientRect().top + window.scrollY - 72)); } };
+    RS.UI.pager(els.pager, pagerOpts);
+  }
+
+  // ---- stage ---------------------------------------------------------------------------------
+  function setStageMsg(text, show, soft) {
+    const m = els.assetMsg;
+    if (!show || !text) { m.hidden = true; m.textContent = ""; m.classList.remove("is-soft"); return; }
+    m.hidden = false; m.textContent = text; m.classList.toggle("is-soft", !!soft);
+  }
+
+  function openStage(path) {
+    const entry = state.files.get(path);
+    if (!entry) { RS.UI.toast("参照ファイルがありません: " + path, "error"); return; }
+    if (entry.error) { RS.UI.toast(entry.error, "error", 3600); return; }
+    if (!state.stage) state.savedScrollY = window.scrollY;
+    stopStagePlayback();
+    if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
+    state.stage = null;
+    els.pageHead.hidden = true; els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
+    window.scrollTo(0, 0);
+
+    const st = {
+      path, entry, type: entry.type, frameIndex: 0, playing: false, timer: null,
+      seq: 0, showSeq: 0, shownOnce: false, filmThumbs: null, filmCards: [], roots: null, animInfo: null,
+      lastMissing: [], dynFrameEl: null, dynRefsEl: null
+    };
+    state.stage = st;
+
+    clear(els.stageBadges);
+    els.stageBadges.append(RS.UI.badgeEl("ASSET", "basset"), typeBadge(entry));
+    els.stageTitle.textContent = entry.name;
+    els.stageSub.textContent = entry.path + " ・ " + fmtBytes(entry.size);
+    els.filmWrap.hidden = true; clear(els.filmStrip); els.filmSub.textContent = "";
+    els.btnPlay.textContent = "▶ 再生";
+    els.animGroup.hidden = true;
+    clear(els.stageInfo);
+
+    if (!state.vp) {
+      state.vp = new RS.Viewport(els.assetCanvas, {
+        fitMax: 6, bg: els.bgSelect.value || "checker",
+        onChange: z => { els.zoomLabel.textContent = Math.round(z * 100) + "%"; }
+      });
+    }
+    state.vp.fitMax = entry.type === "ui" ? 2.5 : 6;
+    state.vp.setBackground(els.bgSelect.value || "checker");
+    state.vp.setContent(null);
+
+    loadStageInitial(st);
+  }
+
+  function backToCatalog() {
+    stopStagePlayback();
+    if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
+    state.stage = null;
+    setStageMsg(null, false);
+    if (state.vp) state.vp.setContent(null);
+    els.stageSection.hidden = true; els.pageHead.hidden = false;
+    if (state.files.size) renderCatalog(); else { els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden"); }
+    window.scrollTo(0, state.savedScrollY || 0);
+  }
+
+  function stageTotalFrames(st) {
+    if (!st) return 1;
+    if (st.type === "animation_texture") return st.frames ? st.frames.length : (st.entry.anim ? st.entry.anim.frames.length : 0);
+    if (st.type === "ui") return st.animInfo ? Math.max(1, st.animInfo.maxFrames) : 1;
+    return 1;
+  }
+
+  function updateFrameUI(st) {
+    const total = stageTotalFrames(st);
+    const canStep = total > 1;
+    els.animGroup.hidden = !canStep;
+    const idx = total > 0 ? (((st.frameIndex % total) + total) % total) : 0;
+    els.frameLabel.textContent = (canStep ? idx + 1 : 1) + " / " + Math.max(1, total);
+    els.btnPlay.textContent = st.playing ? "■ 停止" : "▶ 再生";
+    els.btnPlay.disabled = !canStep;
+    els.btnPrevFrame.disabled = !canStep;
+    els.btnNextFrame.disabled = !canStep;
+  }
+
+  function setFilmActive(st) {
+    const idx = ((st.frameIndex % Math.max(1, st.filmCards.length)) + Math.max(1, st.filmCards.length)) % Math.max(1, st.filmCards.length);
+    for (let i = 0; i < st.filmCards.length; i++) st.filmCards[i].classList.toggle("is-active", i === idx);
+    if (st.filmCards[idx]) RS.UI.scrollToEl(els.filmStrip, st.filmCards[idx], "x");
+  }
+
+  function frameDescription(st) {
+    if (st.type === "animation_texture") {
+      const frames = st.frames || [];
+      if (!frames.length) return "フレームがありません";
+      const i = ((st.frameIndex % frames.length) + frames.length) % frames.length;
+      return "フレーム " + (i + 1) + " / " + frames.length + " — " + frames[i];
+    }
+    if (st.type === "ui") {
+      const total = Math.max(1, st.animInfo ? st.animInfo.maxFrames : 1);
+      const i = ((st.frameIndex % total) + total) % total;
+      return total > 1 ? "アニメーションフレーム " + (i + 1) + " / " + total + "（全アニメーション共通の通し番号）" : "静止シーン (フレーム 1 / 1)";
+    }
+    return "";
+  }
+
+  function updateStageIndicators(st) {
+    updateFrameUI(st);
+    if (st.dynFrameEl) st.dynFrameEl.textContent = frameDescription(st);
+    if (st.type === "animation_texture") setFilmActive(st);
+  }
+
+  function buildFilmstrip(st) {
+    if (st.filmThumbs) { st.filmThumbs.reset(); st.filmThumbs = null; }
+    clear(els.filmStrip); st.filmCards = [];
+    const frames = st.frames || [];
+    if (st.type !== "animation_texture" || frames.length < 2) { els.filmWrap.hidden = true; return; }
+    els.filmWrap.hidden = false;
+    els.filmSub.textContent = frames.length + " フレーム / " + ((st.entry.anim && st.entry.anim.frameRate) || 10) + " fps";
+    st.filmThumbs = new RS.Thumbs({ root: els.filmStrip, rootMargin: "300px" });
+    frames.forEach((ref, i) => {
+      const cv = el("canvas", { width: 86, height: 68 });
+      const card = el("button", { class: "rs-film-card", type: "button" },
+        el("div", { class: "rs-film-thumb" }, cv), el("div", { class: "rs-film-idx", text: String(i + 1) }));
+      card.title = ref;
+      card.addEventListener("click", () => {
+        if (state.stage !== st) return;
+        st.frameIndex = i;
+        showStageFrame(st);
+      });
+      els.filmStrip.appendChild(card);
+      st.filmCards.push(card);
+      st.filmThumbs.observe(card, async () => {
+        if (cv.dataset.done) return; cv.dataset.done = "1";
+        try {
+          const fp = resolvePath(ref); const fe = fp ? state.files.get(fp) : null;
+          if (!fe || fe.error || fe.type !== "texture") { if (cv.isConnected) RS.Pixels.drawText(cv, "未選択", "#9a6410"); return; }
+          const tex = await getTextureCanvas(fp, Math.min(1, 200 / Math.max(fe.spec.width, fe.spec.height)), "small");
+          if (!cv.isConnected) return;
+          const g = cv.getContext("2d"); g.clearRect(0, 0, 86, 68);
+          RS.Pixels.drawFit(g, tex, 86, 68, { padding: 4, maxScale: 4 });
+        } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "失敗", "#b3261e"); }
+      });
+    });
+  }
+
+  async function loadStageInitial(st) {
+    const my = ++st.seq;
+    setStageMsg("読込中…", true);
+    try {
+      if (st.type === "texture") {
+        const tex = await getTextureCanvas(st.path, 1, "full");
+        if (state.stage !== st || my !== st.seq) return;
+        setStageMsg(null, false);
+        state.vp.fitMax = 6;
+        state.vp.setContent({ source: tex, width: tex.width, height: tex.height });
+        st.shownOnce = true;
+        updateStageIndicators(st);
+        renderStageInfo(st, null);
+      } else if (st.type === "animation_texture") {
+        st.frames = st.entry.anim ? st.entry.anim.frames.slice() : [];
+        updateStageIndicators(st);
+        buildFilmstrip(st);
+        renderStageInfo(st, null);
+        await showStageFrame(st);
+      } else if (st.type === "ui") {
+        st.roots = combinedRoots(st.path);
+        st.animInfo = await computeUiAnimInfo(st.roots);
+        if (state.stage !== st || my !== st.seq) return;
+        updateStageIndicators(st);
+        renderStageInfo(st, null);
+        await showStageFrame(st);
+      } else {
+        setStageMsg("この Asset 種別のプレビューは未対応です: " + st.type, true);
+        renderStageInfo(st, null);
+      }
+    } catch (err) {
+      if (state.stage !== st || my !== st.seq) return;
+      setStageMsg("表示できません: " + (err.message || err), true);
+    }
+  }
+
+  // Render the current frame / scene and update the viewport.
+  async function showStageFrame(st) {
+    const my = ++st.showSeq;
+    try {
+      if (st.type === "animation_texture") {
+        const frames = st.frames || [];
+        if (!frames.length) {
+          setStageMsg("フレームがありません", true); state.vp.setContent(null); st.shownOnce = false;
+          if (st.dynFrameEl) st.dynFrameEl.textContent = frameDescription(st);
+          updateFrameUI(st); return;
+        }
+        const idx = ((st.frameIndex % frames.length) + frames.length) % frames.length;
+        st.frameIndex = idx;
+        const frameRef = frames[idx];
+        const fp = resolvePath(frameRef);
+        const fe = fp ? state.files.get(fp) : null;
+        if (!fe || fe.error || fe.type !== "texture") {
+          setStageMsg("参照テクスチャが見つかりません（未選択）: " + frameRef, true, true);
+          state.vp.setContent(null); st.shownOnce = false;
+          updateStageIndicators(st); updateDynRefs(st, [frameRef]); return;
+        }
+        const tex = await getTextureCanvas(fp, 1, "full");
+        if (state.stage !== st || my !== st.showSeq) return;
+        setStageMsg(null, false);
+        const content = { source: tex, width: tex.width, height: tex.height };
+        if (!st.shownOnce) { state.vp.setContent(content); st.shownOnce = true; }
+        else state.vp.replaceContent(content);
+        updateStageIndicators(st);
+        updateDynFrameOnly(st);
+      } else if (st.type === "ui") {
+        const total = Math.max(1, st.animInfo ? st.animInfo.maxFrames : 1);
+        const idx = ((st.frameIndex % total) + total) % total;
+        st.frameIndex = idx;
+        const res = await renderUiToCanvas(st.path, idx, 1, "full");
+        if (state.stage !== st || my !== st.showSeq) return;
+        st.lastMissing = res.missing;
+        if (res.missing.length) setStageMsg("参照ファイル未選択: " + res.missing.length + " 件（Assets フォルダーを開くと解決します）", true, true);
+        else setStageMsg(null, false);
+        const content = { source: res.canvas, width: 1920, height: 1080 };
+        if (!st.shownOnce) { state.vp.setContent(content); st.shownOnce = true; }
+        else state.vp.replaceContent(content);
+        updateStageIndicators(st);
+        updateDynRefs(st, res.missing);
+        updateDynFrameOnly(st);
+      }
+    } catch (err) {
+      if (state.stage !== st || my !== st.showSeq) return;
+      setStageMsg("表示できません: " + (err.message || err), true);
+      st.shownOnce = false;
+    }
+  }
+
+  function updateDynFrameOnly(st) {
+    if (st.dynFrameEl) st.dynFrameEl.textContent = frameDescription(st);
+  }
+  function updateDynRefs(st, missing) {
+    if (!st.dynRefsEl) return;
+    const box = st.dynRefsEl;
+    clear(box);
+    const m = missing || [];
+    if (!m.length) { box.textContent = "すべて解決済み"; return; }
+    box.appendChild(el("span", { class: "rs-info-note is-warn", text: "未選択: " + m.join(" / ") }));
+  }
+
+  // ---- stage info cards ------------------------------------------------------------------------
+  function infoCard(title, tag, ...children) {
+    return el("section", { class: "rs-info-card" }, el("h3", {}, title, tag ? el("span", { class: "rs-info-tag", text: tag }) : null), ...children);
+  }
+  function kvList(pairs) {
+    const dl = el("dl", { class: "rs-kv-list" });
+    for (const [k, v] of pairs) dl.append(el("dt", { text: k }), el("dd", {}, v));
+    return dl;
+  }
+  function refRow(refPath, prefix) {
+    const p = resolvePath(refPath);
+    const e = p ? state.files.get(p) : null;
+    const ok = !!(e && !e.error);
+    const row = el("div", { class: "rs-ref-row" + (ok ? "" : " is-missing") },
+      el("span", { class: "rs-ref-path", text: (prefix || "") + refPath }),
+      ok ? el("button", { class: "rs-btn is-sm", type: "button", text: "開く", on: { click: () => openStage(p) } }) : el("span", { class: "rs-small", text: "未選択" }));
+    return row;
+  }
+  function refsBox(title, refPaths) {
+    const wrap = el("div", {});
+    wrap.appendChild(el("h4", { text: title + "（" + refPaths.length + "）" }));
+    const list = el("div", { class: "rs-refs" });
+    for (const r of refPaths) list.appendChild(refRow(r));
+    wrap.appendChild(list);
+    return wrap;
+  }
+
+  function renderStageInfo(st, extra) {
+    const e = st.entry;
+    clear(els.stageInfo);
+    st.dynFrameEl = null; st.dynRefsEl = null;
+    const spec = e.spec;
+    const filePairs = [
+      ["パス", e.path], ["種別", typeLabelOf(e)], ["RAWASST", "v" + e.version], ["ファイルサイズ", fmtBytes(e.size)],
+      ["メタ", fmtInt(e.payloadOffset) + " B から " + fmtInt(e.payloadLength) + " B のペイロード"]
+    ];
+    if (e.meta && e.meta.fileName) filePairs.push(["fileName (meta)", e.meta.fileName]);
+    els.stageInfo.appendChild(infoCard("Asset 情報", null, kvList(filePairs)));
+
+    if (st.type === "texture" && spec) {
+      els.stageInfo.appendChild(infoCard("テクスチャ", null, kvList([
+        ["サイズ", spec.width + " × " + spec.height + " px"],
+        ["エンコード", spec.encoding], ["フォーマット", spec.format],
+        ["アルファ", spec.alphaMode || "—"], ["画素データ", fmtBytes(e.payloadLength)]
+      ]), el("div", { class: "rs-info-note", text: spec.alphaMode === "Premultiplied" ? "Premultiplied BGRA8 を非乗算 (straight alpha) に変換して表示しています。" : "raw_bgra8 をそのまま RGBA に並べ替えて表示しています。" })));
+    } else if (st.type === "animation_texture") {
+      const frames = st.frames || [];
+      const dyn = el("dd", { text: frameDescription(st) });
+      st.dynFrameEl = dyn;
+      const resolvedCount = frames.filter(r => resolvePath(r)).length;
+      const pairs = [["フレーム数", frames.length + "（参照解決 " + resolvedCount + " / " + frames.length + "）"], ["frameRate", (e.anim ? e.anim.frameRate : 10) + " fps"], ["表示中", dyn]];
+      els.stageInfo.appendChild(infoCard("アニメーション", null, kvList(pairs),
+        el("div", { class: "rs-info-note", text: "フレームは Assets 内の個別テクスチャ (.asset) を参照します。「開く」でそのテクスチャ単体を表示できます。" })));
+      const refCard = infoCard("参照フレーム", null);
+      const list = el("div", { class: "rs-refs" });
+      frames.forEach((r, i) => list.appendChild(refRow(r, "#" + (i + 1) + "  ")));
+      if (!frames.length) list.appendChild(el("div", { class: "rs-small rs-muted", text: "フレーム参照がありません" }));
+      refCard.appendChild(list);
+      if (resolvedCount < frames.length) {
+        refCard.appendChild(el("div", { class: "rs-info-note is-warn" }, "未選択のフレームがあります。",
+          el("button", { class: "rs-btn is-sm", type: "button", text: "Assetsフォルダーを開く", style: { marginLeft: "8px" }, on: { click: () => pick(true) } })));
+      }
+      els.stageInfo.appendChild(refCard);
+    } else if (st.type === "ui") {
+      const roots = st.roots || [];
+      const combined = roots.length > 1;
+      const anims = st.animInfo || { sources: [], maxFrames: 0, fps: 10 };
+      const dyn = el("dd", { text: frameDescription(st) });
+      st.dynFrameEl = dyn;
+      st.dynRefsEl = el("div", {});
+      const sceneCard = infoCard("UI シーン", combined ? "Login + LoginBg 合成" : null, kvList([
+        ["キャンバス", "1920 × 1080 px"], ["ルート", (combined ? 2 : 1) + " シーン" + (combined ? "（LoginBg.asset を背面に合成）" : "")],
+        ["表示中", dyn], ["アニメーション", anims.sources.length ? anims.sources.length + " 本 / 最長 " + anims.maxFrames + "F / " + anims.fps + " fps" : "なし"]
+      ]));
+      if (anims.sources.length) {
+        const srcList = el("div", { class: "rs-refs", style: { marginTop: "8px" } });
+        for (const s of anims.sources) {
+          const row = el("div", { class: "rs-ref-row" + (s.ok ? "" : " is-missing") },
+            el("span", { class: "rs-ref-path", text: s.ref + (s.ok ? "  (" + s.frames + "F / " + s.fps + "fps)" : "  (未選択)") }),
+            s.ok && s.path ? el("button", { class: "rs-btn is-sm", type: "button", text: "開く", on: { click: () => openStage(s.path) } }) : null);
+          srcList.appendChild(row);
+        }
+        sceneCard.appendChild(el("h4", { text: "参照アニメーション", style: { marginTop: "10px" } }));
+        sceneCard.appendChild(srcList);
+      }
+      sceneCard.appendChild(el("h4", { text: "描画状態", style: { marginTop: "10px" } }));
+      sceneCard.appendChild(st.dynRefsEl);
+      updateDynRefs(st, st.lastMissing);
+      els.stageInfo.appendChild(sceneCard);
+
+      // refs
+      const refs = Array.from(RA.refs({ payload: e.uiRoot }, RA.refs(roots.length ? { r: roots } : {}))).sort();
+      const refCard = infoCard("参照一覧", null);
+      if (refs.length) {
+        const list = el("div", { class: "rs-refs" });
+        for (const r of refs) list.appendChild(refRow(r));
+        refCard.appendChild(list);
+      } else refCard.appendChild(el("div", { class: "rs-small rs-muted", text: "参照なし" }));
+      els.stageInfo.appendChild(refCard);
+
+      // layout tree
+      const treeCard = infoCard("配置ツリー", "zOrder 順");
+      const ul = el("ul", { class: "rs-tree" });
+      for (const root of roots) {
+        for (const it of RA.layoutTree(root, 0)) {
+          const li = el("li", { style: { paddingLeft: (it.depth * 14) + "px" } },
+            el("span", { class: "rs-tree-type", text: it.type }),
+            el("span", { class: "rs-tree-name", text: it.name }),
+            it.label ? el("span", { class: "rs-context-label", text: "「" + String(it.label).trim() + "」" }) : null,
+            it.ref ? el("span", { class: "rs-tree-ref", text: it.ref }) : null);
+          ul.appendChild(li);
+        }
+      }
+      if (!ul.children.length) ul.appendChild(el("li", { class: "rs-small rs-muted", text: "要素なし" }));
+      treeCard.appendChild(ul);
+      els.stageInfo.appendChild(treeCard);
+    } else {
+      els.stageInfo.appendChild(infoCard("プレビュー", null, el("div", { class: "rs-info-note", text: "type=" + JSON.stringify(e.type) + " は未対応です。" })));
+    }
+  }
+
+  // ---- playback ------------------------------------------------------------------------------------
+  function stopStagePlayback() {
+    const st = state.stage;
+    if (!st) return;
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    if (st.playing) { st.playing = false; els.btnPlay.textContent = "▶ 再生"; }
+  }
+
+  function togglePlay() {
+    const st = state.stage; if (!st) return;
+    const total = stageTotalFrames(st);
+    if (total <= 1) return;
+    if (st.playing) { stopStagePlayback(); updateFrameUI(st); return; }
+    st.playing = true;
+    updateFrameUI(st);
+    const fps = st.type === "ui" ? ((st.animInfo && st.animInfo.fps) || 10) : ((st.entry.anim && st.entry.anim.frameRate) || 10);
+    const interval = 1000 / clamp(fps, 1, 60);
+    const tick = async () => {
+      if (!st.playing || state.stage !== st) return;
+      const totalNow = stageTotalFrames(st);
+      if (totalNow <= 1) { stopStagePlayback(); return; }
+      const start = performance.now();
+      st.frameIndex = (st.frameIndex + 1) % totalNow;
+      updateFrameUI(st);
+      await showStageFrame(st);
+      if (!st.playing || state.stage !== st) return;
+      st.timer = setTimeout(tick, Math.max(10, interval - (performance.now() - start)));
+    };
+    st.timer = setTimeout(tick, interval);
+  }
+
+  function stepStageFrame(delta) {
+    const st = state.stage; if (!st) return;
+    const total = stageTotalFrames(st);
+    if (total <= 1) return;
+    st.frameIndex = (st.frameIndex + delta + total) % total;
+    updateFrameUI(st);
+    showStageFrame(st);
+  }
+
+  init();
+})();

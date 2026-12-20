@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RS_Viewer — Red Stone Asset Catalog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c8442d'/%3E%3Crect x='10' y='10' width='12' height='12' rx='2' fill='%23fff5ef' transform='rotate(45 16 16)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="shared/css/base.css">
+<link rel="stylesheet" href="shared/css/gallery.css">
+<link rel="stylesheet" href="portal/portal.css">
+</head>
+<body data-page="portal">
+<header class="rs-nav">
+  <div class="rs-nav-inner">
+    <a class="rs-brand" href="index.html" aria-label="RS_Viewer ポータル">
+      <span class="rs-logo" aria-hidden="true"></span>
+      <span class="rs-brand-text"><span class="rs-brand-name">RS_Viewer</span><span class="rs-brand-sub">RED STONE ASSET CATALOG</span></span>
+    </a>
+    <nav class="rs-nav-links" aria-label="ビューア">
+      <a class="rs-nav-link is-active" href="index.html" aria-current="page"><span class="rs-nav-dot"></span>ポータル</a>
+      <a class="rs-nav-link" href="sad/index.html"><span class="rs-nav-dot"></span>SAD</a>
+      <a class="rs-nav-link" href="sd/index.html"><span class="rs-nav-dot"></span>SD</a>
+      <a class="rs-nav-link" href="smi/index.html"><span class="rs-nav-dot"></span>SMI</a>
+      <a class="rs-nav-link" href="asset/index.html"><span class="rs-nav-dot"></span>Asset</a>
+      <a class="rs-nav-link" href="images/index.html"><span class="rs-nav-dot"></span>画像</a>
+    </nav>
+  </div>
+</header>
+
+<main class="rs-page">
+  <section class="portal-hero">
+    <div class="portal-hero-text">
+      <div class="rs-eyebrow">Red Stone Asset Catalog</div>
+      <h1 class="portal-title"><span class="portal-title-line">Red Stone の画像・スプライト・</span><span class="portal-title-line">アニメーションを、一覧で見る。</span></h1>
+      <p class="portal-lead">RS_Viewer は、Red Stone の色々な形式の画像・スプライト・アニメーション資産をブラウザ上で閲覧するためのカタログ型ビューアです。閲覧専用・インストール不要。ファイルはブラウザ内だけで処理され、外部へ送信されません。</p>
+      <div class="portal-pills">
+        <a class="portal-pill" href="sad/index.html"><span class="rs-badge rs-b-b540">旧540</span><span class="rs-badge rs-b-bc4">!C4</span><span class="rs-badge rs-b-benc">ENC_V1</span><span>SAD</span></a>
+        <a class="portal-pill" href="sd/index.html"><span class="rs-badge rs-b-bsd">SD</span><span>スプライトバンク</span></a>
+        <a class="portal-pill" href="smi/index.html"><span class="rs-badge rs-b-bsmi">SMI</span><span>画像バンク</span></a>
+        <a class="portal-pill" href="asset/index.html"><span class="rs-badge rs-b-basset">ASSET</span><span>RAWASST</span></a>
+        <a class="portal-pill" href="images/index.html"><span class="rs-badge rs-b-bimg">画像</span><span>TGA ほか</span></a>
+      </div>
+    </div>
+    <div class="portal-hero-side" aria-hidden="true">
+      <div class="portal-sheet">
+        <div class="portal-sheet-cell c1"></div><div class="portal-sheet-cell c2"></div><div class="portal-sheet-cell c3"></div>
+        <div class="portal-sheet-cell c4"></div><div class="portal-sheet-cell c5"></div><div class="portal-sheet-cell c6"></div>
+        <div class="portal-sheet-cell c7"></div><div class="portal-sheet-cell c8"></div><div class="portal-sheet-cell c9"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="rs-panel portal-router" id="routerSection">
+    <div class="rs-dropzone portal-drop" id="dropzone">
+      <div class="rs-drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
+      </div>
+      <div class="rs-drop-title">ファイルをドロップして、形式を自動判定</div>
+      <div class="rs-drop-desc">SAD / SD / SMI / RAWASST(.asset) / 画像（TGA・PNG 等）を先頭バイトで判定し、対応するビューアへそのまま引き継ぎます。</div>
+      <div class="rs-drop-actions">
+        <button class="rs-btn is-primary is-lg" id="btnPick" type="button">ファイルを選ぶ</button>
+      </div>
+      <div class="rs-drop-hints"><span>フォルダーごとの読み込みは各ビューアのページで行えます</span><span>・</span><span>引き継ぎは合計 256MB まで</span></div>
+    </div>
+    <div class="portal-route-result" id="routeResult" hidden></div>
+  </section>
+
+  <section class="portal-section">
+    <div class="portal-section-head">
+      <h2>ビューアを選ぶ</h2>
+      <p>形式ごとに専用のビューアページを用意しています。迷ったら上のドロップエリアにファイルを入れてください。</p>
+    </div>
+    <div class="portal-formats">
+      <a class="portal-format-card" href="sad/index.html">
+        <div class="portal-format-top"><span class="rs-badge rs-b-b540">旧540</span><span class="rs-badge rs-b-bc4">!C4</span><span class="rs-badge rs-b-benc">ENC_V1</span></div>
+        <h3>SAD ビューア</h3>
+        <p>キャラクター・モンスター・エフェクトのアニメーション定義（SAD）。ANM ごとのカード一覧から、詳細ステージで拡大・再生・レイヤー切替。</p>
+        <ul>
+          <li>旧540（平文）／ !C4 v0x65・0x66・0x68・0x69・新レイアウト（flag 0x100, blend 層）</li>
+          <li>ENC_V1（<code>RS_SAD_ENC_V1</code>・XTEA-CTR → 旧540）</li>
+          <li>ANM 名（末尾メタデータ）・LINK・PutMethod・ReleasePos・標準番号の参考</li>
+          <li>追加SADの重ね合わせ（武器・盾・効果など／閲覧用）</li>
+        </ul>
+        <span class="portal-format-go">SAD ビューアを開く →</span>
+      </a>
+      <a class="portal-format-card" href="sd/index.html">
+        <div class="portal-format-top"><span class="rs-badge rs-b-bsd">SD</span></div>
+        <h3>SD ビューア</h3>
+        <p>Interface や event 配下の <code>.sd</code> スプライトバンク。全スプライトをグリッド一覧で表示し、クリックで拡大ビューアを開きます。</p>
+        <ul>
+          <li>tsSDHEADER 64B / 8bpp・16bpp RLE（BPP=1 は 16bpp 扱い）</li>
+          <li>16bpp alpha 層（半透明・α表示）／ shadow ／ outline</li>
+          <li>absent block の省略データ救済</li>
+          <li>複数ファイルの一括読み込み・ファイル別フィルタ</li>
+        </ul>
+        <span class="portal-format-go">SD ビューアを開く →</span>
+      </a>
+      <a class="portal-format-card" href="smi/index.html">
+        <div class="portal-format-top"><span class="rs-badge rs-b-bsmi">SMI</span></div>
+        <h3>SMI ビューア</h3>
+        <p>アイテム・スキルアイコンなどの <code>.smi</code> 画像バンク。数千枚規模でも検索とページ切替で閲覧できます。</p>
+        <ul>
+          <li>16bpp 生 RGB555 ／ 8bpp パレット（RGB565 → RGB555）</li>
+          <li>末尾 32B の元ファイル名を検索・情報表示に利用</li>
+          <li>番号・元名・SMI 名での絞り込み</li>
+          <li>拡大ビューアで前後の画像へ移動</li>
+        </ul>
+        <span class="portal-format-go">SMI ビューアを開く →</span>
+      </a>
+      <a class="portal-format-card" href="asset/index.html">
+        <div class="portal-format-top"><span class="rs-badge rs-b-basset">ASSET</span></div>
+        <h3>Asset ビューア</h3>
+        <p>Assets 配下の <code>**/*.asset</code>（RAWASST v1）。色々なデータ環境の UI シーン・連番アニメーション・テクスチャを閲覧します。</p>
+        <ul>
+          <li>texture（BGRA8 raw_bgra8 / Premultiplied 対応）</li>
+          <li>animation_texture（フレーム一覧＋再生ボタン）</li>
+          <li>ui（1920×1080 配置シーン。参照アニメーションの再生、配置ツリー表示）</li>
+          <li>「Assetを開く」「Assetsフォルダーを開く」で参照を解決</li>
+        </ul>
+        <span class="portal-format-go">Asset ビューアを開く →</span>
+      </a>
+      <a class="portal-format-card" href="images/index.html">
+        <div class="portal-format-top"><span class="rs-badge rs-b-bimg">画像</span></div>
+        <h3>汎用画像ビューア</h3>
+        <p>TGA をはじめとする一般的な画像ファイルを、コンタクトシートと拡大ビューアで閲覧します。</p>
+        <ul>
+          <li>TGA（無圧縮 / RLE、8・15/16・24・32bpp、カラーマップ対応）</li>
+          <li>PNG / JPEG / GIF / BMP / WebP（ブラウザのデコーダを使用）</li>
+          <li>形式は拡張子ではなく中身の先頭バイトで判定</li>
+          <li>ズーム・パン・前後の画像への移動</li>
+        </ul>
+        <span class="portal-format-go">画像ビューアを開く →</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="portal-section">
+    <div class="portal-section-head"><h2>使い方</h2></div>
+    <div class="portal-steps">
+      <div class="portal-step"><span class="portal-step-num">1</span><h3>開く</h3><p>ファイルをドロップ、または「ファイルを開く」「フォルダーを開く」から選択します。形式は中身の先頭ヘッダで自動判定します。</p></div>
+      <div class="portal-step"><span class="portal-step-num">2</span><h3>一覧から選ぶ</h3><p>読み込むとサムネイル付きのカード一覧（コンタクトシート）が表示されます。検索とページ切替で目的の項目へ。</p></div>
+      <div class="portal-step"><span class="portal-step-num">3</span><h3>ボタンで操作</h3><p>カードをクリックすると拡大・詳細ステージが開きます。再生・フレーム送り・方向・ズーム・レイヤー切替はすべて画面上のボタンで行います。</p></div>
+    </div>
+  </section>
+
+  <section class="portal-section">
+    <div class="portal-section-head"><h2>このビューアについて</h2></div>
+    <div class="portal-notes">
+      <div class="portal-note"><h3>閲覧専用</h3><p>編集・保存コピー・パラメータ書き換え機能はありません。PutMethod・ReleasePos・DefaultAtk などは <span class="rs-pill-view">閲覧値</span> として情報エリアに表示します。</p></div>
+      <div class="portal-note"><h3>キーボードショートカットなし</h3><p>Q/W/A/S/E・WASD・矢印・Space などのキー操作は使用しません。ボタンとクリックだけで完結します。</p></div>
+      <div class="portal-note"><h3>大きなデータも扱える遅延読み込み</h3><p>!C4 はヘッダ領域と末尾メタデータだけを先に読み、画素データは表示直前に読み込みます。画素バッファは上限付きで自動解放します。</p></div>
+      <div class="portal-note"><h3>色々な形式に対応</h3><p>旧540 / !C4 / ENC_V1 の SAD、SD スプライトバンク、SMI 画像バンク、RAWASST（.asset）、TGA などの一般的な画像形式を、形式ごとの専用ビューアで閲覧できます。</p></div>
+      <div class="portal-note"><h3>ローカル完結</h3><p>読み込んだファイルが外部へ送信されることはありません。GitHub Pages 上の静的ファイルだけで動作します。</p></div>
+    </div>
+  </section>
+</main>
+
+<footer class="rs-footer">
+  <div class="rs-footer-inner"><span>RS_Viewer — Red Stone Asset Catalog（閲覧専用）</span><span>静的 HTML / CSS / JS のみ・ビルド不要</span></div>
+</footer>
+
+<script src="shared/js/dom.js"></script>
+<script src="shared/js/binary.js"></script>
+<script src="shared/js/pixels.js"></script>
+<script src="shared/js/sniff.js"></script>
+<script src="shared/js/files.js"></script>
+<script src="shared/js/handoff.js"></script>
+<script src="shared/js/ui.js"></script>
+<script src="portal/portal.js"></script>
+</body>
+</html>

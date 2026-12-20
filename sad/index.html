@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAD ビューア — RS_Viewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c8442d'/%3E%3Crect x='10' y='10' width='12' height='12' rx='2' fill='%23fff5ef' transform='rotate(45 16 16)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../shared/css/base.css">
+<link rel="stylesheet" href="../shared/css/gallery.css">
+</head>
+<body data-page="sad">
+<header class="rs-nav">
+  <div class="rs-nav-inner">
+    <a class="rs-brand" href="../index.html" aria-label="RS_Viewer ポータル">
+      <span class="rs-logo" aria-hidden="true"></span>
+      <span class="rs-brand-text"><span class="rs-brand-name">RS_Viewer</span><span class="rs-brand-sub">RED STONE ASSET CATALOG</span></span>
+    </a>
+    <nav class="rs-nav-links" aria-label="ビューア">
+      <a class="rs-nav-link" href="../index.html"><span class="rs-nav-dot"></span>ポータル</a>
+      <a class="rs-nav-link is-active" href="index.html" aria-current="page"><span class="rs-nav-dot"></span>SAD</a>
+      <a class="rs-nav-link" href="../sd/index.html"><span class="rs-nav-dot"></span>SD</a>
+      <a class="rs-nav-link" href="../smi/index.html"><span class="rs-nav-dot"></span>SMI</a>
+      <a class="rs-nav-link" href="../asset/index.html"><span class="rs-nav-dot"></span>Asset</a>
+      <a class="rs-nav-link" href="../images/index.html"><span class="rs-nav-dot"></span>画像</a>
+    </nav>
+  </div>
+</header>
+
+<main class="rs-page" id="page">
+  <div class="rs-head" id="pageHead">
+    <div class="rs-head-main">
+      <div class="rs-eyebrow">SAD</div>
+      <h1>SAD ビューア</h1>
+      <p class="rs-lead">旧540 / !C4（v0x65・0x66・0x68・0x69・新レイアウト）/ ENC_V1 など色々な形式の SAD を、ANM ごとのカード一覧で表示します。カードをクリックすると、大きなキャンバス・フレームのフィルムストリップ・レイヤー切替を備えた詳細ステージが開きます。</p>
+    </div>
+  </div>
+
+  <section id="dropSection">
+    <div class="rs-dropzone" id="dropzone">
+      <div class="rs-drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l4 3-4 3M13 15h4"/></svg>
+      </div>
+      <div class="rs-drop-title">SAD ファイルをドロップ</div>
+      <div class="rs-drop-desc">.sad / .sad1 / .sad2 をまとめて、または Data フォルダーごとドロップできます。形式は中身の先頭ヘッダで自動判定します。</div>
+      <div class="rs-drop-actions">
+        <button class="rs-btn is-primary is-lg" id="btnPick" type="button">SAD ファイルを開く</button>
+        <button class="rs-btn is-lg" id="btnPickFolder" type="button">フォルダーを開く</button>
+      </div>
+      <div class="rs-drop-hints">
+        <span>旧540（平文）</span><span>・</span><span>!C4（鍵候補＋フォールバック探索）</span><span>・</span><span>ENC_V1（RS_SAD_ENC_V1・XTEA-CTR）</span><span>・</span><span>308Table.dat / 326Table.dat で復号テーブル上書き可</span>
+      </div>
+    </div>
+    <div class="rs-panel rs-progress-card rs-hidden" id="progressCard">
+      <div class="rs-progress-head"><span class="rs-progress-label" id="progressLabel">読み込み中…</span><span class="rs-progress-sub" id="progressSub"></span></div>
+      <div class="rs-progress-bar"><div class="rs-progress-fill" id="progressFill"></div></div>
+    </div>
+  </section>
+
+  <section id="catalogSection" hidden>
+    <div class="rs-summary">
+      <div class="rs-summary-stats" id="summaryStats"></div>
+      <div class="rs-summary-actions">
+        <button class="rs-btn is-sm" id="btnAdd" type="button">SAD を追加</button>
+        <button class="rs-btn is-sm" id="btnAddFolder" type="button">フォルダーを追加</button>
+        <button class="rs-btn is-sm is-danger" id="btnClear" type="button">クリア</button>
+      </div>
+    </div>
+    <div class="rs-filterbar">
+      <label class="rs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・ANM 名・番号で絞り込み（例: ANGEL, 待機, 2, #3）" autocomplete="off">
+      </label>
+      <div class="rs-chips" id="formatChips"></div>
+      <div class="rs-filter-tail">
+        <label class="rs-ctrl-label" for="pageSizeSelect">表示数</label>
+        <select class="rs-select" id="pageSizeSelect" aria-label="1ページの表示数">
+          <option value="24">24</option><option value="48" selected>48</option><option value="96">96</option><option value="192">192</option>
+        </select>
+      </div>
+    </div>
+    <div class="rs-result-info" id="resultInfo"></div>
+    <div class="rs-grid" id="grid"></div>
+    <div class="rs-empty rs-hidden" id="emptyMsg">該当する ANM がありません。</div>
+    <div id="pager"></div>
+  </section>
+
+  <section id="stageSection" hidden>
+    <div class="rs-stage">
+      <div class="rs-stage-top">
+        <button class="rs-btn is-sm" id="btnBack" type="button">← 一覧へ戻る</button>
+        <div class="rs-stage-title">
+          <span id="stageBadges"></span>
+          <span class="rs-stage-title-main" id="stageItemLabel"></span>
+          <span class="rs-stage-file" id="stageFileLabel"></span>
+        </div>
+        <span class="rs-stage-pos" id="stagePos"></span>
+      </div>
+
+      <div class="rs-stage-canvas-wrap" id="stageWrap">
+        <canvas id="stageCanvas"></canvas>
+        <div class="rs-stage-overlay" id="stageOverlay" hidden></div>
+        <div class="rs-stage-empty" id="stageEmpty" hidden></div>
+        <div class="rs-stage-zoom">
+          <button class="rs-btn is-sm" id="btnZoomOut" type="button" aria-label="縮小">−</button>
+          <span class="rs-zoom-label" id="zoomLabel">100%</span>
+          <button class="rs-btn is-sm" id="btnZoomIn" type="button" aria-label="拡大">＋</button>
+          <button class="rs-btn is-sm" id="btnZoomFit" type="button">全体表示</button>
+        </div>
+      </div>
+
+      <div class="rs-stage-controls">
+        <div class="rs-ctrl-row">
+          <div class="rs-ctrl-group">
+            <button class="rs-btn is-sm" id="btnPrevItem" type="button">◀ 前の項目</button>
+            <button class="rs-btn is-sm" id="btnNextItem" type="button">次の項目 ▶</button>
+          </div>
+          <div class="rs-ctrl-group">
+            <button class="rs-btn is-primary is-sm rs-ctrl-play" id="btnPlay" type="button">▶ 再生</button>
+            <button class="rs-btn is-sm" id="btnPrevFrame" type="button">◀ フレーム</button>
+            <span class="rs-ctrl-value" id="framePos">0 / 0</span>
+            <button class="rs-btn is-sm" id="btnNextFrame" type="button">フレーム ▶</button>
+          </div>
+          <div class="rs-ctrl-group" id="dirGroup" hidden>
+            <span class="rs-ctrl-label">方向</span>
+            <button class="rs-btn is-sm" id="btnPrevDir" type="button" aria-label="前の方向">◀</button>
+            <span class="rs-ctrl-value" id="dirPos" style="min-width:44px">0 / 1</span>
+            <button class="rs-btn is-sm" id="btnNextDir" type="button" aria-label="次の方向">▶</button>
+            <div class="rs-dir-pills" id="dirPills"></div>
+          </div>
+        </div>
+        <div class="rs-ctrl-row">
+          <div class="rs-toggles" id="layerToggles"></div>
+          <div class="rs-ctrl-group" style="margin-left:auto">
+            <label class="rs-ctrl-label" for="bgSelect">背景</label>
+            <select class="rs-select" id="bgSelect" aria-label="背景">
+              <option value="checker">チェッカー</option><option value="white">白</option><option value="light">グレー</option><option value="dark">ダーク</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="rs-film" id="filmWrap" hidden>
+        <div class="rs-film-head"><span class="rs-film-title">フレーム</span><span class="rs-film-sub" id="filmSub"></span></div>
+        <div class="rs-film-strip" id="filmStrip"></div>
+      </div>
+
+      <div class="rs-info-grid" id="stageInfo"></div>
+
+      <details class="rs-attach" id="attachPanel">
+        <summary>追加SADの重ね合わせ（閲覧用）<span class="rs-attach-count" id="attachCount">0</span></summary>
+        <div class="rs-attach-body">
+          <div class="rs-attach-note">同じ ANM 番号・フレーム番号・方向で、読み込み済みの別 SAD を重ねて描画します（武器・盾・効果などの見た目確認用）。</div>
+          <div class="rs-attach-grid" id="attachGrid"></div>
+          <div class="rs-attach-foot">
+            <span class="rs-attach-note">盾・武器効果は盾／武器の BACK 指定に追従します。</span>
+            <button class="rs-btn is-sm" id="btnClearAttach" type="button">重ね合わせを解除</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="rs-footer">
+  <div class="rs-footer-inner"><span>RS_Viewer — 閲覧専用ビューア（編集・保存機能はありません）</span><span>ボタン＋クリック操作のみ（キーボードショートカットなし）</span></div>
+</footer>
+
+<script src="../shared/js/dom.js"></script>
+<script src="../shared/js/binary.js"></script>
+<script src="../shared/js/crc32.js"></script>
+<script src="../shared/js/pixels.js"></script>
+<script src="../shared/js/sniff.js"></script>
+<script src="../shared/js/files.js"></script>
+<script src="../shared/js/handoff.js"></script>
+<script src="../shared/js/ui.js"></script>
+<script src="../shared/js/thumbs.js"></script>
+<script src="../base540/base540.js"></script>
+<script src="../shared/js/renderer.js"></script>
+<script src="../shared/js/store.js"></script>
+<script src="../shared/js/scene.js"></script>
+<script src="../formats/sadC4-tables.js"></script>
+<script src="../formats/sadC4-v65-v66.js"></script>
+<script src="../formats/sadC4-v68-v69.js"></script>
+<script src="../formats/sadC4-v69-new.js"></script>
+<script src="../formats/sadC4-common.js"></script>
+<script src="../formats/sad540.js"></script>
+<script src="../formats/rscEncV1.js"></script>
+<script src="../formats/sad-dispatch.js"></script>
+<script src="sad.js"></script>
+</body>
+</html>
