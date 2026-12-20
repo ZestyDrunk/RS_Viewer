@@ -26,12 +26,15 @@
   function saveDisplay(d) { try { localStorage.setItem("rs.sad.display", JSON.stringify(d)); } catch (e) { /* ignore */ } }
   function loadHints() { try { return localStorage.getItem("rs.sad.hints") === "1"; } catch (e) { return false; } }
   function saveHints(v) { try { localStorage.setItem("rs.sad.hints", v ? "1" : "0"); } catch (e) { /* ignore */ } }
+  // 再生速度 (全 ANM 共通): 1 = 通常 (データの FPS どおり) / 0.5 = 半分の速さ
+  function loadSpeed() { try { return localStorage.getItem("rs.sad.speed") === "0.5" ? 0.5 : 1; } catch (e) { return 1; } }
+  function saveSpeed(v) { try { localStorage.setItem("rs.sad.speed", v === 0.5 ? "0.5" : "1"); } catch (e) { /* ignore */ } }
 
   const state = {
     tables: { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 },
     entries: [], cards: [], filtered: [], filter: "all", query: "", page: 1, pageSize: 48,
     store: new RS.BufferStore(384 * 1024 * 1024), thumbs: null, busy: false, nextId: 1,
-    view: { display: loadDisplay(), bg: "checker", hints: loadHints() },
+    view: { display: loadDisplay(), bg: "checker", hints: loadHints(), speed: loadSpeed() },
     attachments: {},
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
     catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
@@ -48,7 +51,7 @@
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
      "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "btnPrevDir", "dirPos", "btnNextDir", "dirPills",
-     "layerToggles", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
+     "layerToggles", "speedGroup", "speedSeg", "btnSpeed1", "btnSpeedHalf", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
      "btnClearAttach"].forEach(id => { els[id] = $(id); });
     stageCanvas = els.stageCanvas; stageCtx = stageCanvas.getContext("2d");
     state.thumbs = new RS.Thumbs();
@@ -76,6 +79,9 @@
     });
     els.btnPalPrev.addEventListener("click", () => stepPalette(-1));
     els.btnPalNext.addEventListener("click", () => stepPalette(1));
+    els.btnSpeed1.addEventListener("click", () => setSpeed(1));
+    els.btnSpeedHalf.addEventListener("click", () => setSpeed(0.5));
+    syncSpeedButtons();
     RS.UI.wireDrop(els.dropzone, handleDrop);
 
     // stage controls
@@ -1537,6 +1543,34 @@
     await applyStageChange(st, { fit: false, rebuildFilm: true });
   }
 
+  // ---- 再生速度 (全 ANM 共通): 通常 (1) / ×0.5 (0.5) -----------------------------------------
+  // データの FPS に倍率を掛けた実効 FPS で 1 フレームずつ送る。×0.5 は 1 フレームの表示時間が 2 倍。
+  function playbackFps(st) {
+    const a = currentAnm(st);
+    return clamp(a && a.fps || 10, 1, 60) * (state.view.speed || 1);
+  }
+  function syncSpeedButtons() {
+    const half = state.view.speed === 0.5;
+    els.btnSpeed1.classList.toggle("is-active", !half);
+    els.btnSpeedHalf.classList.toggle("is-active", half);
+    els.btnSpeed1.setAttribute("aria-pressed", half ? "false" : "true");
+    els.btnSpeedHalf.setAttribute("aria-pressed", half ? "true" : "false");
+  }
+  function setSpeed(v) {
+    const sp = v === 0.5 ? 0.5 : 1;
+    if (state.view.speed === sp) return;
+    state.view.speed = sp;
+    saveSpeed(sp);
+    syncSpeedButtons();
+    const st = state.stage;
+    if (st && st.playing) {
+      // 再生中に切り替えたら、次のフレーム送りから新しい間隔にする (タイマーを張り直す)
+      if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      const fps = playbackFps(st);
+      st.timer = setTimeout(() => playbackTick(st, performance.now()), Math.max(10, 1000 / fps));
+    }
+  }
+
   function stopPlaybackInternal() {
     const st = state.stage; if (!st) return;
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
@@ -1548,8 +1582,8 @@
     st.playing = true;
     st.autoPlay = true;
     updateTransport(st);
-    const fps = clamp(a.fps || 10, 1, 60);
-    st.timer = setTimeout(() => playbackTick(st, performance.now()), 1000 / fps);
+    const fps = playbackFps(st);
+    st.timer = setTimeout(() => playbackTick(st, performance.now()), Math.max(10, 1000 / fps));
   }
 
   function togglePlay() {
@@ -1579,7 +1613,7 @@
       return;
     }
     if (!st.playing || state.stage !== st) return;
-    const fps = clamp(a.fps || 10, 1, 60);
+    const fps = playbackFps(st);
     const wait = Math.max(10, 1000 / fps - (performance.now() - startedAt));
     st.timer = setTimeout(() => playbackTick(st, performance.now()), wait);
   }

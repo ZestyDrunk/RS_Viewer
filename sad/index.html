@@ -140,6 +140,13 @@
         <div class="rs-ctrl-row">
           <div class="rs-toggles" id="layerToggles"></div>
           <div class="rs-ctrl-tail">
+            <div class="rs-ctrl-group" id="speedGroup">
+              <span class="rs-ctrl-label" title="再生速度（全 ANM 共通・データの FPS に対する倍率）">速度</span>
+              <div class="rs-seg" id="speedSeg" role="group" aria-label="再生速度">
+                <button class="rs-seg-btn is-active" id="btnSpeed1" type="button" aria-pressed="true" title="データの FPS どおりに再生">通常</button>
+                <button class="rs-seg-btn" id="btnSpeedHalf" type="button" aria-pressed="false" title="半分の速さで再生（実効 FPS が半分）">×0.5</button>
+              </div>
+            </div>
             <div class="rs-ctrl-group" id="palGroup" hidden>
               <label class="rs-ctrl-label" for="palSelect">パレット</label>
               <button class="rs-btn is-sm" id="btnPalPrev" type="button" aria-label="前のパレット">◀</button>
