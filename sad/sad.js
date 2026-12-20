@@ -64,7 +64,7 @@
      "anmNavRow", "btnAnmPrev", "btnAnmNext", "anmNavStrip",
      "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "btnPrevDir", "dirPos", "btnNextDir", "dirPills",
      "layerToggles", "speedGroup", "speedSeg", "btnSpeed1", "btnSpeedHalf", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
-     "btnAutoAttach", "btnClearAttach"].forEach(id => { els[id] = $(id); });
+     "btnAutoAttach", "btnClearAttach", "saveRow", "btnSavePng", "btnSaveZip", "btnSaveGif"].forEach(id => { els[id] = $(id); });
     stageCanvas = els.stageCanvas; stageCtx = stageCanvas.getContext("2d");
     state.thumbs = new RS.Thumbs();
 
@@ -91,6 +91,9 @@
     });
     els.btnBackToFiles.addEventListener("click", requestBackToFiles);
     els.btnEmptyAnms.addEventListener("click", () => { state.showEmptyAnms = !state.showEmptyAnms; state.page = 1; renderCatalog(); });
+    els.btnSavePng.addEventListener("click", () => openSaveDialog("png"));
+    els.btnSaveZip.addEventListener("click", () => openSaveDialog("zip"));
+    els.btnSaveGif.addEventListener("click", () => openSaveDialog("gif"));
     els.bgSelect.addEventListener("change", () => {
       state.view.bg = els.bgSelect.value;
       const st = state.stage; if (st) drawStageCanvas(st);
@@ -2166,6 +2169,7 @@
       drawStageCanvas(st); syncDirUI(st); updateTransport(st); updateZoomLabel(st);
       if (o.rebuildFilm) buildFilmstrip(st);
       renderStageInfo(st); updateOverlay(st);
+      syncSaveButtons(st);
       return;
     }
     if (state.stage !== st) return;
@@ -2188,6 +2192,7 @@
       renderStageInfo(st);
       updateOverlay(st);
     }
+    syncSaveButtons(st);
   }
 
   async function jumpToFrame(f) {
@@ -2442,6 +2447,406 @@
     });
     grid.appendChild(el("div", { class: "rs-attach-slot is-manual-add" }, el("label", { text: "手動追加" }), sel));
     updateAttachCount();
+  }
+
+  // =====================================================================================
+  // stage: image / GIF export (PNG, all-frame PNG ZIP, animated GIF)
+  // =====================================================================================
+  const SAVE_BG_OPTIONS = [
+    ["transparent", "透明（既定）"], ["white", "白"], ["light", "グレー"], ["dark", "ダーク"], ["checker", "チェッカー"]
+  ];
+  let exportCheckerCanvas = null;
+
+  function syncSaveButtons(st) {
+    const a = st ? currentAnm(st) : null;
+    const can = !!(st && a && a.frameCount > 0 && st.scene && !st.sceneError);
+    if (els.btnSavePng) els.btnSavePng.disabled = !can;
+    if (els.btnSaveZip) els.btnSaveZip.disabled = !can;
+    if (els.btnSaveGif) els.btnSaveGif.disabled = !(can && a.frameCount > 1);
+  }
+  function exportSafeBase(st) {
+    const n = String(st.entry.name || st.model.sadName || "sad").replace(/\.sad$/i, "");
+    return n.replace(/[\\/:*?"<>|]+/g, "_");
+  }
+  function exportFrameStem(st) {
+    return exportSafeBase(st) + "_anm" + pad(st.anmIndex, 2) + "_d" + pad(st.dir, 2);
+  }
+  function exportFillBackground(g, w, h, bg) {
+    if (!bg || bg === "transparent") return;
+    if (bg === "checker") {
+      if (!exportCheckerCanvas) {
+        const c = document.createElement("canvas"); c.width = 28; c.height = 28;
+        const x = c.getContext("2d");
+        x.fillStyle = "#f4f0e8"; x.fillRect(0, 0, 28, 28);
+        x.fillStyle = "#e6e0d3"; x.fillRect(0, 0, 14, 14); x.fillRect(14, 14, 14, 14);
+        exportCheckerCanvas = c;
+      }
+      g.fillStyle = g.createPattern(exportCheckerCanvas, "repeat");
+      g.fillRect(0, 0, w, h);
+    } else {
+      g.fillStyle = bg === "white" ? "#ffffff" : bg === "dark" ? "#1f232a" : "#dedad1";
+      g.fillRect(0, 0, w, h);
+    }
+  }
+  function cancelledError() {
+    const e = new Error("cancelled"); e.cancelled = true; return e;
+  }
+  function nextPaintTick() { return new Promise(resolve => setTimeout(resolve, 0)); }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename; a.style.display = "none";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 15000);
+  }
+  function pngBytesFromCanvas(canvas) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(blob => {
+        if (!blob) { reject(new Error("PNGの生成に失敗しました")); return; }
+        blob.arrayBuffer().then(buf => resolve(new Uint8Array(buf)), reject);
+      }, "image/png");
+    });
+  }
+  async function computeExportLayout(st, onProgress, isCancelled) {
+    const a = currentAnm(st);
+    if (!a || a.frameCount <= 0) throw new Error("フレームがありません");
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, ok = false;
+    for (let f = 0; f < a.frameCount; f++) {
+      if ((isCancelled && isCancelled()) || state.stage !== st) throw cancelledError();
+      const scene = await composeSceneAsync(st, f);
+      if ((isCancelled && isCancelled()) || state.stage !== st) throw cancelledError();
+      if (scene) {
+        const l = -scene.anchorX, t = -scene.anchorY, r = scene.width - scene.anchorX, b = scene.height - scene.anchorY;
+        if (isFinite(l) && isFinite(t) && isFinite(r) && isFinite(b)) {
+          if (l < minX) minX = l; if (t < minY) minY = t;
+          if (r > maxX) maxX = r; if (b > maxY) maxY = b;
+          ok = true;
+        }
+      }
+      if (onProgress) onProgress(f + 1, a.frameCount);
+      if ((f & 1) === 1) await nextPaintTick();
+    }
+    if (!ok) { minX = 0; minY = 0; maxX = 1; maxY = 1; }
+    const x0 = Math.floor(minX), y0 = Math.floor(minY), x1 = Math.ceil(maxX), y1 = Math.ceil(maxY);
+    const width = Math.max(1, x1 - x0), height = Math.max(1, y1 - y0);
+    return { width, height, anchorX: -x0, anchorY: -y0, frameCount: a.frameCount };
+  }
+  function renderExportCanvas(scene, layout, bg) {
+    const cv = document.createElement("canvas");
+    cv.width = layout.width; cv.height = layout.height;
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    g.imageSmoothingEnabled = false;
+    exportFillBackground(g, layout.width, layout.height, bg);
+    if (scene) g.drawImage(scene.canvas, Math.round(layout.anchorX - scene.anchorX), Math.round(layout.anchorY - scene.anchorY));
+    return cv;
+  }
+  async function renderExportFrame(st, frameIdx, layout, bg) {
+    if (state.stage !== st) throw cancelledError();
+    const scene = await composeSceneAsync(st, frameIdx);
+    if (state.stage !== st) throw cancelledError();
+    return renderExportCanvas(scene, layout, bg);
+  }
+  function saveDisplaySummary() {
+    const d = state.view.display;
+    return [["色", d.color], ["半透明", d.blend], ["半透明α", d.rawBlend], ["影", d.shadow], ["輪郭", d.layer], ["LINK", d.link]]
+      .map(x => x[0] + " " + (x[1] ? "ON" : "OFF")).join(" / ");
+  }
+  function savePaletteSummary() {
+    if (!els.palGroup || els.palGroup.hidden) return "埋め込み";
+    const o = els.palSelect.selectedOptions && els.palSelect.selectedOptions[0];
+    return o ? o.textContent : "埋め込み";
+  }
+  function openSaveDialog(kind) {
+    const st = state.stage;
+    const a = st ? currentAnm(st) : null;
+    if (!st || !a || a.frameCount <= 0 || !st.scene || st.sceneError) return;
+    if (kind === "gif" && a.frameCount <= 1) return;
+    // 保存設定の確認中は再生を止める
+    stopPlaybackInternal();
+    st.autoPlay = false;
+    updateTransport(st);
+
+    let closed = false, running = false, cancelRequested = false, finished = false;
+    let layout = null, gifWorker = null, gifPendingReject = null;
+
+    function abortGif() {
+      cancelRequested = true;
+      if (gifWorker) { try { gifWorker.terminate(); } catch (e) { /* ignore */ } gifWorker = null; }
+      if (gifPendingReject) {
+        const r = gifPendingReject; gifPendingReject = null;
+        try { r(cancelledError()); } catch (e) { /* ignore */ }
+      }
+    }
+    const title = kind === "png" ? "PNG保存" : (kind === "zip" ? "全フレームPNG（ZIP）保存" : "GIF保存");
+    const ctrl = RS.UI.openModal({
+      title, subtitle: "保存設定を確認して実行します", size: "md",
+      onClose: () => { closed = true; cancelRequested = true; abortGif(); }
+    });
+
+    const wrap = el("div", { class: "rs-save-dialog" });
+    const sizeSpan = el("span", { text: "計算中…" });
+    const dl = el("dl", { class: "rs-save-summary" });
+    const addSummary = (label, content) => {
+      const dd = el("dd");
+      if (typeof content === "string") dd.textContent = content; else if (content) dd.appendChild(content);
+      dl.append(el("dt", { text: label }), dd);
+    };
+    const dc = Math.max(1, a.directCount || 1);
+    const anmName = anmDisplayName(st.model, st.anmIndex) || "(ANM 名なし)";
+    const attCount = state.attachments.filter(p => p && p.id && p.visible !== false).length;
+    addSummary("対象", st.entry.name + " / #" + pad(st.anmIndex, 2) + " " + anmName);
+    addSummary("方向", st.dir + " / " + dc + "（D" + st.dir + "）");
+    addSummary("フレーム数", a.frameCount + " フレーム");
+    addSummary("出力サイズ", sizeSpan);
+    addSummary("出力仕様", "原寸 1:1・全フレーム共通・基準点十字/情報オーバーレイなし・画面サイズ/ズーム/パン不使用");
+    addSummary("表示設定", saveDisplaySummary());
+    addSummary("パレット", savePaletteSummary());
+    addSummary("追加SAD", attCount + " 件" + (state.attachPt && state.attachInfo && state.attachInfo.extra && state.attachInfo.extra.length ? "（PT ON）" : ""));
+    wrap.appendChild(dl);
+
+    const controls = el("div", { class: "rs-save-controls" });
+    const bgSel = el("select", { class: "rs-select", attrs: { id: "saveBgSelect", "aria-label": "保存時の背景" } });
+    for (const [v, label] of SAVE_BG_OPTIONS) bgSel.appendChild(el("option", { value: v, text: label }));
+    bgSel.value = "transparent";
+    const bgField = el("label", { class: "rs-save-field" }, el("span", { text: "背景" }), bgSel);
+    controls.appendChild(bgField);
+
+    let startSel = null, endSel = null, fpsSel = null;
+    const baseFps = clamp(Number(a.fps) || 10, 1, 60);
+    const effFps = playbackFps(st);
+    if (kind === "gif") {
+      startSel = el("select", { class: "rs-select", attrs: { id: "saveRangeStart", "aria-label": "開始フレーム" } });
+      endSel = el("select", { class: "rs-select", attrs: { id: "saveRangeEnd", "aria-label": "終了フレーム" } });
+      for (let f = 0; f < a.frameCount; f++) {
+        startSel.appendChild(el("option", { value: String(f), text: "F" + f }));
+        endSel.appendChild(el("option", { value: String(f), text: "F" + f }));
+      }
+      startSel.value = "0"; endSel.value = String(a.frameCount - 1);
+      fpsSel = el("select", { class: "rs-select", attrs: { id: "saveGifFps", "aria-label": "GIFフレームレート" } });
+      const vals = new Set([5, 8, 10, 12, 16, 20, 24, 30, 60, Math.round(baseFps * 100) / 100, Math.round(effFps * 100) / 100]);
+      const fpsVals = [...vals].filter(v => isFinite(v) && v >= 1 && v <= 60).sort((x, y) => x - y);
+      const defaultFps = Math.round(effFps * 100) / 100;
+      for (const v of fpsVals) fpsSel.appendChild(el("option", { value: String(v), text: (Number.isInteger(v) ? String(v) : String(v)) + " fps" + (Math.abs(v - defaultFps) < 1e-9 ? "（現在の再生速度）" : "") }));
+      fpsSel.value = String(defaultFps);
+      if (fpsSel.value !== String(defaultFps)) fpsSel.value = String(fpsVals[0] || 10);
+      const clampRange = () => {
+        if (parseInt(startSel.value, 10) > parseInt(endSel.value, 10)) endSel.value = startSel.value;
+        updateName();
+      };
+      startSel.addEventListener("change", clampRange);
+      endSel.addEventListener("change", () => {
+        if (parseInt(endSel.value, 10) < parseInt(startSel.value, 10)) startSel.value = endSel.value;
+        updateName();
+      });
+      controls.append(
+        el("label", { class: "rs-save-field" }, el("span", { text: "開始フレーム" }), startSel),
+        el("label", { class: "rs-save-field" }, el("span", { text: "終了フレーム" }), endSel),
+        el("label", { class: "rs-save-field" }, el("span", { text: "フレームレート" }), fpsSel)
+      );
+    }
+    wrap.appendChild(controls);
+
+    const fileNameEl = el("b");
+    wrap.appendChild(el("div", { class: "rs-save-file" }, "保存ファイル名: ", fileNameEl));
+    const errorEl = el("div", { class: "rs-save-error", hidden: true });
+    wrap.appendChild(errorEl);
+    const progressText = el("span", { text: "準備中…" });
+    const progressPct = el("span", { text: "0%" });
+    const progressFill = el("div", { class: "rs-save-progress-fill" });
+    const progressEl = el("div", { class: "rs-save-progress", hidden: true },
+      el("div", { class: "rs-save-progress-head" }, progressText, progressPct),
+      el("div", { class: "rs-save-progress-bar" }, progressFill));
+    wrap.appendChild(progressEl);
+    ctrl.body.appendChild(wrap);
+
+    function updateName() {
+      if (closed) return;
+      const stem = exportFrameStem(st);
+      let name;
+      if (kind === "png") name = stem + "_f" + pad(st.frame, 4) + ".png";
+      else if (kind === "zip") name = stem + "_png.zip";
+      else {
+        const s = startSel ? parseInt(startSel.value, 10) : 0;
+        const e = endSel ? parseInt(endSel.value, 10) : a.frameCount - 1;
+        name = stem + "_" + s + "-" + e + ".gif";
+      }
+      fileNameEl.textContent = name;
+    }
+    function setProgress(done, total, text) {
+      if (closed) return;
+      progressEl.hidden = false;
+      const pct = total > 0 ? Math.max(0, Math.min(100, Math.round(done * 100 / total))) : 0;
+      progressFill.style.width = pct + "%";
+      progressPct.textContent = pct + "%";
+      if (text) progressText.textContent = text;
+    }
+    function showError(msg) {
+      if (closed) return;
+      errorEl.textContent = msg;
+      errorEl.hidden = false;
+    }
+
+    const footWrap = el("div", { class: "rs-save-modal-foot" });
+    const statusEl = el("span", { class: "rs-save-foot-status", text: "出力サイズを計算中…" });
+    const cancelBtn = el("button", { class: "rs-btn is-sm", type: "button", text: "キャンセル" });
+    const confirmBtn = el("button", { class: "rs-btn is-primary is-sm", type: "button", text: kind === "gif" ? "GIF生成" : (kind === "zip" ? "ZIP保存" : "PNG保存") });
+    confirmBtn.disabled = true;
+    footWrap.append(statusEl, el("span", { class: "rs-save-foot-actions" }, cancelBtn, confirmBtn));
+    ctrl.footer.appendChild(footWrap);
+
+    function setControlsDisabled(disabled) {
+      bgSel.disabled = disabled;
+      if (startSel) startSel.disabled = disabled;
+      if (endSel) endSel.disabled = disabled;
+      if (fpsSel) fpsSel.disabled = disabled;
+    }
+    function finishSuccess(msg) {
+      if (closed) return;
+      finished = true;
+      running = false;
+      gifWorker = null;
+      ctrl.close();
+      RS.UI.toast(msg, "success", 3600);
+    }
+
+    bgSel.addEventListener("change", updateName);
+    cancelBtn.addEventListener("click", () => {
+      if (running) {
+        cancelRequested = true;
+        statusEl.textContent = "キャンセル中…";
+        abortGif();
+      } else {
+        ctrl.close();
+      }
+    });
+
+    async function runExport() {
+      if (running || !layout || closed) return;
+      running = true; cancelRequested = false;
+      errorEl.hidden = true;
+      confirmBtn.disabled = true;
+      setControlsDisabled(true);
+      cancelBtn.textContent = "キャンセル";
+      const bg = bgSel.value;
+      try {
+        if (kind === "png") {
+          setProgress(0, 1, "PNGを生成中…");
+          if (cancelRequested) throw cancelledError();
+          const cv = await renderExportFrame(st, st.frame, layout, bg);
+          if (closed) return;
+          const bytes = await pngBytesFromCanvas(cv);
+          if (cancelRequested) throw cancelledError();
+          setProgress(1, 1, "PNGを生成しました");
+          downloadBlob(new Blob([bytes], { type: "image/png" }), exportFrameStem(st) + "_f" + pad(st.frame, 4) + ".png");
+          finishSuccess("PNGを保存しました");
+        } else if (kind === "zip") {
+          const files = [];
+          const total = a.frameCount;
+          for (let f = 0; f < total; f++) {
+            if (cancelRequested || closed) throw cancelledError();
+            setProgress(f, total, "全フレームPNGを生成中… (" + (f + 1) + " / " + total + ")");
+            const cv = await renderExportFrame(st, f, layout, bg);
+            if (closed) throw cancelledError();
+            const bytes = await pngBytesFromCanvas(cv);
+            if (cancelRequested) throw cancelledError();
+            files.push({ name: exportFrameStem(st) + "_f" + pad(f, 4) + ".png", data: bytes });
+            setProgress(f + 1, total, "全フレームPNGを生成中… (" + (f + 1) + " / " + total + ")");
+            await nextPaintTick();
+          }
+          if (cancelRequested || closed) throw cancelledError();
+          setProgress(total, total, "ZIPを作成中…");
+          const zip = RS.ZipStore.create(files);
+          downloadBlob(new Blob([zip], { type: "application/zip" }), exportFrameStem(st) + "_png.zip");
+          finishSuccess("全フレームPNG（ZIP）を保存しました");
+        } else {
+          const start = parseInt(startSel.value, 10);
+          const end = parseInt(endSel.value, 10);
+          const fps = parseFloat(fpsSel.value);
+          const total = end - start + 1;
+          if (!(total > 0)) throw new Error("フレーム範囲が不正です");
+          if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new Error("フレームレートが不正です");
+          const transparent = bg === "transparent";
+          const worker = new Worker("gif-worker.js");
+          gifWorker = worker;
+          let pending = null;
+          worker.onmessage = ev => {
+            const m = ev.data || {};
+            if (!pending) return;
+            const p = pending; pending = null; gifPendingReject = null;
+            if (m.type === "error") p.reject(new Error(m.message || "GIF生成エラー")); else p.resolve(m);
+          };
+          worker.onerror = ev => {
+            if (!pending) return;
+            const p = pending; pending = null; gifPendingReject = null;
+            p.reject(new Error(ev.message || "GIF Worker エラー"));
+          };
+          const callWorker = (msg, transfer) => new Promise((resolve, reject) => {
+            if (closed || cancelRequested) { reject(cancelledError()); return; }
+            pending = { resolve, reject }; gifPendingReject = reject;
+            if (transfer) worker.postMessage(msg, transfer); else worker.postMessage(msg);
+          });
+          setProgress(0, total, "GIFを生成中… (0 / " + total + ")");
+          await callWorker({ type: "start", width: layout.width, height: layout.height, frameCount: total, fps, transparent });
+          if (closed || cancelRequested) throw cancelledError();
+          let gifBuf = null;
+          for (let i = 0; i < total; i++) {
+            if (closed || cancelRequested) throw cancelledError();
+            setProgress(i, total, "GIFを生成中… (" + i + " / " + total + ")");
+            const cv = await renderExportFrame(st, start + i, layout, bg);
+            if (closed || cancelRequested) throw cancelledError();
+            const img = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height);
+            const res = await callWorker({ type: "frame", index: i, buffer: img.data.buffer }, [img.data.buffer]);
+            if (res.type === "done") gifBuf = res.buffer;
+            setProgress(i + 1, total, "GIFを生成中… (" + (i + 1) + " / " + total + ")");
+            await nextPaintTick();
+          }
+          if (closed || cancelRequested) throw cancelledError();
+          if (!gifBuf) throw new Error("GIFの生成結果がありません");
+          gifWorker = null;
+          downloadBlob(new Blob([gifBuf], { type: "image/gif" }), exportFrameStem(st) + "_" + start + "-" + end + ".gif");
+          finishSuccess("GIFを保存しました");
+        }
+      } catch (err) {
+        if (closed) return;
+        running = false;
+        if (gifWorker) { try { gifWorker.terminate(); } catch (e) { /* ignore */ } gifWorker = null; }
+        gifPendingReject = null;
+        if (err && err.cancelled) {
+          progressEl.hidden = true;
+          statusEl.textContent = "キャンセルしました";
+          setControlsDisabled(false);
+          confirmBtn.disabled = !layout;
+          cancelBtn.textContent = "キャンセル";
+        } else {
+          progressEl.hidden = true;
+          showError(String(err && err.message || err));
+          statusEl.textContent = "保存できませんでした";
+          setControlsDisabled(false);
+          confirmBtn.disabled = !layout;
+        }
+      }
+    }
+    confirmBtn.addEventListener("click", runExport);
+
+    // 出力サイズの計算 (全フレーム共通・原寸)
+    (async () => {
+      try {
+        layout = await computeExportLayout(st, (done, total) => {
+          if (!closed) statusEl.textContent = "出力サイズを計算中… (" + done + " / " + total + ")";
+        }, () => closed || cancelRequested);
+        if (closed) return;
+        sizeSpan.textContent = layout.width + " × " + layout.height + " px";
+        updateName();
+        if (closed) return;
+        statusEl.textContent = "設定を確認して保存してください";
+        confirmBtn.disabled = false;
+      } catch (err) {
+        if (closed) return;
+        if (err && err.cancelled) { ctrl.close(); return; }
+        showError("出力サイズの計算に失敗しました: " + String(err && err.message || err));
+        statusEl.textContent = "保存できませんでした";
+      }
+    })();
   }
 
   init();

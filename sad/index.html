@@ -213,6 +213,15 @@
             </div>
           </div>
         </div>
+        <div class="rs-ctrl-row rs-save-row" id="saveRow">
+          <div class="rs-ctrl-group">
+            <span class="rs-ctrl-label">保存</span>
+            <button class="rs-btn is-sm" id="btnSavePng" type="button" disabled>PNG保存</button>
+            <button class="rs-btn is-sm" id="btnSaveZip" type="button" disabled>全フレームPNG</button>
+            <button class="rs-btn is-sm" id="btnSaveGif" type="button" disabled>GIF保存</button>
+          </div>
+          <span class="rs-save-note">原寸 1:1・全フレーム共通・透明背景が既定</span>
+        </div>
       </div>
 
       <div class="rs-film" id="filmWrap" hidden>
@@ -241,12 +250,13 @@
 </main>
 
 <footer class="rs-footer">
-  <div class="rs-footer-inner"><span>RS_Viewer — 閲覧専用ビューア（編集・保存機能はありません）</span><span>ボタン＋クリック操作のみ（キーボードショートカットなし）</span></div>
+  <div class="rs-footer-inner"><span>RS_Viewer — SAD ビューア（画像・GIF保存対応）</span><span>ボタン＋クリック操作のみ（キーボードショートカットなし）</span></div>
 </footer>
 
 <script src="../shared/js/dom.js"></script>
 <script src="../shared/js/binary.js"></script>
 <script src="../shared/js/crc32.js"></script>
+<script src="../shared/js/zip-store.js"></script>
 <script src="../shared/js/pixels.js"></script>
 <script src="../shared/js/sniff.js"></script>
 <script src="../shared/js/files.js"></script>

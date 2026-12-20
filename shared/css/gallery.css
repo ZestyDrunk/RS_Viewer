@@ -239,6 +239,27 @@
 .rs-film-idx { font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rs-film-ev { font-size: 10px; color: var(--ink-3); min-height: 14px; letter-spacing: .04em; }
 
+/* save row + save dialog */
+.rs-save-row { padding-top: 2px; }
+.rs-save-note { font-size: 11.5px; color: var(--ink-3); margin-left: auto; }
+.rs-save-dialog { display: flex; flex-direction: column; gap: 12px; }
+.rs-save-summary { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 4px 12px; font-size: 12.5px; line-height: 1.55; }
+.rs-save-summary dt { color: var(--ink-3); font-weight: 600; }
+.rs-save-summary dd { margin: 0; overflow-wrap: anywhere; }
+.rs-save-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 14px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
+.rs-save-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.rs-save-field .rs-select { width: 100%; height: 34px; font-size: 12.5px; padding: 4px 8px; }
+.rs-save-file { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.rs-save-file b { color: var(--ink-2); }
+.rs-save-error { font-size: 12.5px; color: #b3261e; background: #fdecea; border: 1px solid #f2c4bf; border-radius: 8px; padding: 7px 10px; }
+.rs-save-progress { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
+.rs-save-progress-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.rs-save-progress-bar { height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.rs-save-progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width .12s; }
+.rs-save-foot-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rs-save-modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; width: 100%; }
+.rs-save-foot-status { font-size: 12px; color: var(--ink-3); }
+
 /* info cards */
 .rs-info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
 .rs-info-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 12px 14px 13px; min-width: 0; }
