@@ -31,7 +31,7 @@
     <div class="rs-head-main">
       <div class="rs-eyebrow">SAD</div>
       <h1>SAD ビューア</h1>
-      <p class="rs-lead">旧540 / !C4（v0x65・0x66・0x68・0x69・新レイアウト）/ ENC_V1 など色々な形式の SAD を、ANM ごとのカード一覧で表示します。カードをクリックすると、大きなキャンバス・フレームのフィルムストリップ・レイヤー切替を備えた詳細ステージが開きます。同名の外部パレット（.plt）は自動で対応付けて色を反映します（単体の SAD には後から .plt を追加できます）。</p>
+      <p class="rs-lead">旧540 / !C4（v0x65・0x66・0x68・0x69・新レイアウト）/ ENC_V1 など色々な形式の SAD を、1 ファイル = 1 カードの一覧で表示します（サムネイルは正面方向の代表フレーム）。ファイルをクリックすると ANM 一覧が開き、空の ANM は既定で非表示（ボタンで表示切替）。ANM をクリックすると、大きなキャンバス・フレームのフィルムストリップ・レイヤー切替を備えた詳細ステージが開きます。同名の外部パレット（.plt）は自動で対応付けて色を反映します（単体の SAD には後から .plt を追加できます）。</p>
     </div>
   </div>
 
@@ -66,9 +66,18 @@
         <button class="rs-btn is-sm is-danger" id="btnClear" type="button">クリア</button>
       </div>
     </div>
-    <div class="rs-filterbar">
+    <div class="rs-filebar" id="fileBar" hidden>
+      <button class="rs-btn is-sm" id="btnBackToFiles" type="button">← ファイル一覧へ</button>
+      <div class="rs-filebar-main">
+        <span id="fileBarBadges"></span>
+        <span class="rs-filebar-name" id="fileBarName"></span>
+        <span class="rs-filebar-sub" id="fileBarSub"></span>
+      </div>
+      <button class="rs-toggle" id="btnEmptyAnms" type="button" aria-pressed="false" title="フレーム数 0 の空 ANM も一覧に表示します">空の ANM を表示</button>
+    </div>
+    <div class="rs-filterbar" id="filterBar">
       <label class="rs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・ANM 名・番号で絞り込み（例: ANGEL, 待機, 2, #3）" autocomplete="off">
+        <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 기사, 걷기）" autocomplete="off">
       </label>
       <div class="rs-chips" id="formatChips"></div>
       <div class="rs-filter-tail">

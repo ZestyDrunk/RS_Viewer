@@ -445,7 +445,8 @@
   // ---- stage ---------------------------------------------------------------------------------
   function setStageMsg(text, show, soft) {
     const m = els.assetMsg;
-    if (!show || !text) { m.hidden = true; m.textContent = ""; m.classList.remove("is-soft"); return; }
+    if (!show || !text) { if (!m.hidden) m.hidden = true; if (m.textContent) m.textContent = ""; m.classList.remove("is-soft"); return; }
+    if (!m.hidden && m.textContent === text && m.classList.contains("is-soft") === !!soft) return;
     m.hidden = false; m.textContent = text; m.classList.toggle("is-soft", !!soft);
   }
 
@@ -483,7 +484,7 @@
     els.stageTitle.textContent = entry.name;
     els.stageSub.textContent = entry.path + " ・ " + fmtBytes(entry.size);
     els.filmWrap.hidden = true; clear(els.filmStrip); els.filmSub.textContent = "";
-    els.btnPlay.textContent = "▶ 再生";
+    setText(els.btnPlay, "▶ 再生");
     els.animGroup.hidden = true;
     clear(els.stageInfo);
 
@@ -537,16 +538,20 @@
     return 1;
   }
 
+  // 再生中は毎フレーム呼ばれるため、値が変わったときだけ DOM を書き換える (ボタンの再描画ちらつき防止)
+  function setText(node, text) { if (node && node.textContent !== text) node.textContent = text; }
+
   function updateFrameUI(st) {
     const total = stageTotalFrames(st);
     const canStep = total > 1;
-    els.animGroup.hidden = !canStep;
+    if (els.animGroup.hidden !== !canStep) els.animGroup.hidden = !canStep;
     const idx = total > 0 ? (((st.frameIndex % total) + total) % total) : 0;
-    els.frameLabel.textContent = (canStep ? idx + 1 : 1) + " / " + Math.max(1, total);
-    els.btnPlay.textContent = st.playing ? "■ 停止" : "▶ 再生";
-    els.btnPlay.disabled = !canStep;
-    els.btnPrevFrame.disabled = !canStep;
-    els.btnNextFrame.disabled = !canStep;
+    setText(els.frameLabel, (canStep ? idx + 1 : 1) + " / " + Math.max(1, total));
+    setText(els.btnPlay, st.playing ? "■ 停止" : "▶ 再生");
+    const dis = !canStep;
+    if (els.btnPlay.disabled !== dis) els.btnPlay.disabled = dis;
+    if (els.btnPrevFrame.disabled !== dis) els.btnPrevFrame.disabled = dis;
+    if (els.btnNextFrame.disabled !== dis) els.btnNextFrame.disabled = dis;
   }
 
   function setFilmActive(st) {
@@ -572,7 +577,7 @@
 
   function updateStageIndicators(st) {
     updateFrameUI(st);
-    if (st.dynFrameEl) st.dynFrameEl.textContent = frameDescription(st);
+    setText(st.dynFrameEl, frameDescription(st));
     if (st.type === "animation_texture") setFilmActive(st);
   }
 
@@ -654,7 +659,7 @@
         const frames = st.frames || [];
         if (!frames.length) {
           setStageMsg("フレームがありません", true); state.vp.setContent(null); st.shownOnce = false;
-          if (st.dynFrameEl) st.dynFrameEl.textContent = frameDescription(st);
+          setText(st.dynFrameEl, frameDescription(st));
           updateFrameUI(st); return;
         }
         const idx = ((st.frameIndex % frames.length) + frames.length) % frames.length;
@@ -699,13 +704,16 @@
   }
 
   function updateDynFrameOnly(st) {
-    if (st.dynFrameEl) st.dynFrameEl.textContent = frameDescription(st);
+    setText(st.dynFrameEl, frameDescription(st));
   }
   function updateDynRefs(st, missing) {
     if (!st.dynRefsEl) return;
+    const m = missing || [];
+    const key = m.join("|");
+    if (st._dynRefsKey === key) return; // 再生中に同じ内容を毎フレーム作り直さない
+    st._dynRefsKey = key;
     const box = st.dynRefsEl;
     clear(box);
-    const m = missing || [];
     if (!m.length) { box.textContent = "すべて解決済み"; return; }
     box.appendChild(el("span", { class: "rs-info-note is-warn", text: "未選択: " + m.join(" / ") }));
   }
@@ -740,7 +748,7 @@
   function renderStageInfo(st, extra) {
     const e = st.entry;
     clear(els.stageInfo);
-    st.dynFrameEl = null; st.dynRefsEl = null;
+    st.dynFrameEl = null; st.dynRefsEl = null; st._dynRefsKey = null;
     const spec = e.spec;
     const filePairs = [
       ["パス", e.path], ["種別", typeLabelOf(e)], ["RAWASST", "v" + e.version], ["ファイルサイズ", fmtBytes(e.size)],
@@ -836,7 +844,7 @@
     const st = state.stage;
     if (!st) return;
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
-    if (st.playing) { st.playing = false; els.btnPlay.textContent = "▶ 再生"; }
+    if (st.playing) { st.playing = false; setText(els.btnPlay, "▶ 再生"); }
   }
 
   function togglePlay() {

@@ -1,5 +1,5 @@
 /* RS_Viewer — SAD ビューア ページロジック
-   一覧: ANM ごとのカード (仮想化はせずページャ + 遅延サムネイル)
+   一覧: 2 段階 (1 SAD = 1 カードのファイル一覧 → 選択ファイルの ANM 一覧。空 ANM は既定で非表示)
    詳細ステージ: 大きなキャンバス + ボタンバー + フレームフィルムストリップ + 情報カード
    キーボードショートカットは一切使用しない (ボタン + クリック操作のみ)。 */
 (() => {
@@ -34,6 +34,7 @@
     view: { display: loadDisplay(), bg: "checker", hints: loadHints() },
     attachments: {},
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
+    catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
     stage: null, savedScrollY: 0
   };
   const els = {};
@@ -42,6 +43,7 @@
   function init() {
     ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
+     "fileBar", "btnBackToFiles", "fileBarBadges", "fileBarName", "fileBarSub", "btnEmptyAnms", "filterBar",
      "resultInfo", "grid", "emptyMsg", "pager",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
@@ -57,8 +59,14 @@
     els.btnAddFolder.addEventListener("click", () => pick(true));
     els.btnAddPlt.addEventListener("click", pickPlt);
     els.btnClear.addEventListener("click", clearAll);
-    els.searchInput.addEventListener("input", debounce(() => { state.query = els.searchInput.value; state.page = 1; applyFilter(); }, 140));
-    els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 48; state.page = 1; renderCatalog(); });
+    els.searchInput.addEventListener("input", debounce(() => {
+      // ファイル一覧 ⇄ ANM 一覧の切替直後に古い入力が遅れて適用されないようにする
+      if (els.searchInput.value === state.query) return;
+      state.query = els.searchInput.value; state.page = 1; applyFilter();
+    }, 140));
+    els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 48; state.page = 1; if (state.catalogMode === "files") state.filesPage = 1; renderCatalog(); });
+    els.btnBackToFiles.addEventListener("click", requestBackToFiles);
+    els.btnEmptyAnms.addEventListener("click", () => { state.showEmptyAnms = !state.showEmptyAnms; state.page = 1; renderCatalog(); });
     els.bgSelect.addEventListener("change", () => {
       state.view.bg = els.bgSelect.value;
       const st = state.stage; if (st) drawStageCanvas(st);
@@ -190,7 +198,11 @@
       return;
     }
     if (tableChanged) RS.UI.toast("復号テーブル (308Table / 326Table) を読み込みました");
-    if (!state.entries.length) { state.filter = "all"; state.query = ""; els.searchInput.value = ""; }
+    if (!state.entries.length) {
+      state.filter = "all"; state.query = ""; state.filesQuery = ""; state.page = 1; state.filesPage = 1;
+      state.catalogMode = "files"; state.activeFileId = null; state.showEmptyAnms = false;
+      els.searchInput.value = "";
+    }
 
     state.busy = true;
     els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
@@ -218,8 +230,19 @@
     state.busy = false;
     refreshPalettes();
     const pltApplied = state.entries.filter(e => e.model && e.model.info.bpp === 8 && e.plt && e.paletteMode === "plt").length;
-    rebuildChips();
-    applyFilter();
+    if (state.stage) {
+      // 詳細ステージ表示中に追加読み込みされた場合は一覧へ戻らず件数だけ更新
+      rebuildChips();
+    } else if (state.catalogMode === "files" && state.entries.length === 1 && state.entries[0].model) {
+      // 単一 SAD の読み込みは、そのまま ANM 一覧へ (履歴を積むので「戻る」でファイル一覧へ)
+      const onlyId = state.entries[0].id;
+      showAnmsLevel(onlyId);
+      try { history.pushState({ rsView: "sadAnms", fileId: onlyId }, ""); } catch (err) { /* ignore */ }
+    } else {
+      rebuildChips();
+      state.page = 1;
+      renderCatalog();
+    }
     RS.UI.toast(okFiles + " ファイル / " + fmtInt(addedCards) + " ANM を追加" +
       (pltRes.added ? "・外部 .plt " + pltRes.added + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") : "") +
       (errFiles ? "（失敗 " + errFiles + " ファイル）" : ""), errFiles ? "info" : "success");
@@ -331,14 +354,16 @@
     state.stage = null;
     state.thumbs.reset();
     state.store.releaseAll();
-    state.entries = []; state.cards = []; state.filtered = []; state.filter = "all"; state.query = ""; state.page = 1;
+    state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
+    state.catalogMode = "files"; state.activeFileId = null; state.filesPage = 1; state.filesQuery = ""; state.showEmptyAnms = false;
     state.attachments = {};
     state.plts = [];
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
-    els.pageHead.hidden = false;
+    els.pageHead.hidden = false; els.fileBar.hidden = true; els.formatChips.hidden = false;
     clear(els.grid); clear(els.formatChips);
+    try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* ignore */ }
     RS.UI.toast("一覧をクリアしました");
   }
 
@@ -349,21 +374,21 @@
     const box = els.formatChips;
     clear(box);
     const counts = { OLD540: 0, C4: 0, ENC_V1: 0 };
-    for (const c of state.cards) { const k = c.entry.model.format.kind; counts[k] = (counts[k] || 0) + 1; }
-    const errCount = state.entries.filter(e => e.error).length;
-    const okEntries = state.entries.filter(e => e.model).length;
-    const defs = [["all", "すべて", state.cards.length]];
+    const okEntries = state.entries.filter(e => e.model);
+    for (const e of okEntries) { const k = e.model.format.kind; counts[k] = (counts[k] || 0) + 1; }
+    const errCount = state.entries.length - okEntries.length;
+    const defs = [["all", "すべて", okEntries.length + errCount]];
     if (counts.OLD540) defs.push(["OLD540", "旧540", counts.OLD540]);
     if (counts.C4) defs.push(["C4", "!C4", counts.C4]);
     if (counts.ENC_V1) defs.push(["ENC_V1", "ENC_V1", counts.ENC_V1]);
     if (errCount) defs.push(["error", "エラー", errCount]);
     for (const [value, label, count] of defs) {
       const b = el("button", { class: "rs-chip" + (state.filter === value ? " is-active" : ""), type: "button" }, label, el("span", { class: "rs-chip-count", text: fmtInt(count) }));
-      b.addEventListener("click", () => { state.filter = value; state.page = 1; rebuildChips(); applyFilter(); });
+      b.addEventListener("click", () => { if (state.catalogMode !== "files") return; state.filter = value; state.page = 1; state.filesPage = 1; rebuildChips(); applyFilter(); });
       box.appendChild(b);
     }
     const stats = [
-      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(okEntries) }), " ファイル"),
+      el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(okEntries.length) }), " ファイル"),
       el("span", { class: "rs-stat-sep" }),
       el("span", {}, el("span", { class: "rs-summary-strong", text: fmtInt(state.cards.length) }), " ANM"),
       el("span", { class: "rs-stat-sep" }),
@@ -378,34 +403,9 @@
     els.summaryStats.replaceChildren(...stats);
   }
 
-  function errorMatches(e, tokens) {
-    if (!tokens.length) return true;
-    const hay = (e.rel + " " + e.name + " " + (e.error || "")).toLowerCase();
-    return tokens.every(t => hay.indexOf(t) >= 0);
-  }
-
   function applyFilter() {
-    const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    let out = [];
-    if (state.filter === "error") {
-      out = state.entries.filter(e => e.error && errorMatches(e, tokens)).map(e => ({ entry: e, anmIndex: -1, error: e.error }));
-    } else {
-      for (const card of state.cards) {
-        const e = card.entry, m = e.model, kind = m.format.kind;
-        if (state.filter !== "all" && kind !== state.filter) continue;
-        if (tokens.length) {
-          const nm = (m.animationNames && m.animationNames[card.anmIndex]) || "";
-          const hay = (e.rel + " " + e.name + " " + (m.sadName || "") + " " + nm + " " + card.anmIndex + " " + pad(card.anmIndex, 2) + " " + pad(card.anmIndex, 3) + " #" + card.anmIndex + " anm" + card.anmIndex + " " + kind + " " + m.format.label).toLowerCase();
-          if (!tokens.every(t => hay.indexOf(t) >= 0)) continue;
-        }
-        out.push(card);
-      }
-      if (state.filter === "all") {
-        for (const e of state.entries) if (e.error && errorMatches(e, tokens)) out.push({ entry: e, anmIndex: -1, error: e.error });
-      }
-    }
-    state.filtered = out;
     state.page = 1;
+    if (state.catalogMode === "files") { state.filesQuery = state.query; state.filesPage = 1; }
     renderCatalog();
   }
 
@@ -418,30 +418,104 @@
     return nm || ("ANM " + idx);
   }
 
+  // 代表アニメ: 最初にフレームがある ANM (無ければ 0)
+  function representativeAnmIndex(m) {
+    for (let i = 0; i < m.animations.length; i++) {
+      const a = m.animations[i];
+      if (a.frameCount > 0) return i;
+    }
+    return 0;
+  }
+  // 正面方向: 8方向 (5方向以上) の ANM は 4 (S = 手前向き)。4方向などは 0。
+  function frontDirection(a) {
+    const dc = Math.max(1, (a && a.directCount) || 1);
+    return dc > 4 ? 4 : 0;
+  }
+
+  function scrollToCatalogTop() {
+    const y = els.catalogSection.getBoundingClientRect().top + window.scrollY - 72;
+    window.scrollTo(0, Math.max(0, y));
+  }
+
+  // ---- 2 段階カタログ: ファイル一覧 (1 SAD = 1 カード) → ANM 一覧 (選択ファイル) --------------------
+  function fileSearchHay(e) {
+    const m = e.model;
+    let hay = e.rel + " " + e.name + " " + (e.error || "");
+    if (m) {
+      const names = (m.animationNames || []).filter(Boolean).join(" ");
+      hay += " " + (m.sadName || "") + " " + names + " " + m.format.kind + " " + m.format.label;
+    }
+    return hay.toLowerCase();
+  }
+
+  function computeFileList() {
+    const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const out = [];
+    for (const e of state.entries) {
+      const isErr = !!e.error;
+      if (state.filter === "error") { if (!isErr) continue; }
+      else if (isErr) { if (state.filter !== "all") continue; }
+      else if (state.filter !== "all" && e.model.format.kind !== state.filter) continue;
+      if (tokens.length) { const hay = fileSearchHay(e); if (!tokens.every(t => hay.indexOf(t) >= 0)) continue; }
+      out.push({ entry: e, anmIndex: -1, error: isErr ? e.error : null, file: true });
+    }
+    return out;
+  }
+
+  function computeAnmList(entry) {
+    const m = entry.model;
+    const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const out = [];
+    let emptyCount = 0;
+    for (let i = 0; i < m.animations.length; i++) {
+      const a = m.animations[i];
+      const isEmpty = !(a.frameCount > 0);
+      if (isEmpty) emptyCount++;
+      if (tokens.length) {
+        const nm = (m.animationNames && m.animationNames[i]) || "";
+        const hay = (nm + " " + i + " " + pad(i, 2) + " " + pad(i, 3) + " #" + i + " anm" + i + " " + (a.sourceName || "")).toLowerCase();
+        if (!tokens.every(t => hay.indexOf(t) >= 0)) continue;
+      }
+      if (isEmpty && !state.showEmptyAnms) continue;
+      out.push({ entry, anmIndex: i, isEmpty });
+    }
+    return { list: out, emptyCount };
+  }
+
   function renderCatalog() {
     els.catalogSection.hidden = false; els.dropSection.hidden = true; els.stageSection.hidden = true;
-    const list = state.filtered;
+    if (state.catalogMode === "anms" && state.activeFileId != null) renderAnmCatalog();
+    else renderFileCatalog();
+  }
+
+  // レベル 1: ファイル一覧
+  function renderFileCatalog() {
+    state.catalogMode = "files"; state.activeFileId = null;
+    els.fileBar.hidden = true;
+    els.formatChips.hidden = false;
+    els.searchInput.placeholder = "ファイル名・セット名・ANM 名で絞り込み（例: ANGEL, 기사, 걷기）";
+    const list = computeFileList();
+    state.filteredFiles = list;
     const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
     state.page = clamp(state.page, 1, pageCount);
+    state.filesPage = state.page;
     const start = (state.page - 1) * state.pageSize;
     const items = list.slice(start, start + state.pageSize);
-
     state.thumbs.reset();
     clear(els.grid);
 
     if (!items.length) {
       els.emptyMsg.textContent = state.filter === "error" ? "読み込みに失敗したファイルはありません。"
-        : (state.entries.length ? "条件に一致する ANM がありません。" : "SAD ファイルがありません。");
+        : (state.entries.length ? "条件に一致する SAD ファイルがありません。" : "SAD ファイルがありません。");
       els.emptyMsg.classList.remove("rs-hidden");
       els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
-      const po = { page: 1, pageCount: 1, onChange: () => {} };
-      RS.UI.pager(els.pager, po);
+      RS.UI.pager(els.pager, { page: 1, pageCount: 1, onChange: () => {} });
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
     els.resultInfo.replaceChildren(
-      el("span", { text: fmtInt(list.length) + " 件中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, list.length)) + " を表示" }),
-      el("span", { text: "カードをクリックすると詳細ステージ（拡大・再生・レイヤー切替）を開きます" })
+      el("span", { text: fmtInt(list.length) + " ファイル中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, list.length)) + " を表示" }),
+      el("span", { text: "カードをクリックすると、そのファイルの ANM 一覧を開きます" })
     );
 
     const frag = document.createDocumentFragment();
@@ -459,7 +533,100 @@
         frag.appendChild(card);
         continue;
       }
-      const m = e.model, anm = m.animations[item.anmIndex], f = m.format;
+      const m = e.model, f = m.format;
+      const rep = representativeAnmIndex(m);
+      const repAnm = m.animations[rep];
+      const nonEmpty = m.animations.filter(a => a.frameCount > 0).length;
+      const cv = el("canvas", { width: TW, height: TH });
+      const meta = el("div", { class: "rs-card-meta" }, RS.UI.formatBadge(f.kind));
+      meta.appendChild(el("span", { text: fmtInt(m.animations.length) + " ANM" }));
+      if (nonEmpty < m.animations.length) meta.appendChild(el("span", { class: "rs-card-note", text: "· 空 " + (m.animations.length - nonEmpty) }));
+      if (e.plt && e.paletteMode === "plt" && m.info.bpp === 8) meta.appendChild(el("span", { class: "rs-card-note", text: "· 外部 .plt" }));
+      const repLabel = repAnm && repAnm.frameCount > 0 ? ("#" + pad(rep, 2) + " " + cardLabel(m, rep)) : "フレームなし";
+      const dirSub = RS.Bin.dirName(e.rel);
+      const card = el("button", { class: "rs-card", type: "button" },
+        el("div", { class: "rs-card-thumb" }, cv),
+        el("div", { class: "rs-card-body" },
+          el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-label", text: e.name })),
+          el("div", { class: "rs-card-file", text: (dirSub ? dirSub + " / " : "") + (m.sadName || "—") }),
+          meta));
+      card.title = e.rel + (m.sadName ? " ・ " + m.sadName : "") + "\n代表: " + repLabel + " — " + m.animations.length + " ANM（空 " + (m.animations.length - nonEmpty) + "）\n形式: " + f.label + (f.detail ? " (" + f.detail + ")" : "");
+      card.addEventListener("click", () => enterFileView(e.id));
+      frag.appendChild(card);
+      const myEntry = e;
+      state.thumbs.observe(card, async () => {
+        if (cv.dataset.done) return; cv.dataset.done = "1";
+        const mm = myEntry.model;
+        const rIdx = representativeAnmIndex(mm);
+        const aa = mm.animations[rIdx];
+        if (!aa || !aa.frameCount) { if (cv.isConnected) RS.Pixels.drawText(cv, "フレームなし"); return; }
+        try {
+          await state.store.ensure(mm);
+          if (!cv.isConnected) return;
+          const tmp = new RS.Renderer.FrameRenderer(mm);
+          if (myEntry.paletteResolved) tmp.setPalette(myEntry.paletteResolved);
+          const dir = frontDirection(aa);
+          const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, rIdx, dir);
+          const spr = SC.spriteForAnm(mm, rIdx, f0, dir);
+          const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
+          if (!cv.isConnected) return;
+          if (comp.empty) RS.Pixels.drawText(cv, "空フレーム");
+          else RS.Pixels.drawFit(cv.getContext("2d"), comp.canvas, TW, TH, { padding: 10, maxScale: 4 });
+        } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "描画エラー", "#b3261e"); }
+      });
+    }
+    els.grid.appendChild(frag);
+
+    RS.UI.pager(els.pager, { page: state.page, pageCount, onChange: p => { state.page = p; state.filesPage = p; renderCatalog(); scrollToCatalogTop(); } });
+  }
+
+  // レベル 2: 選択ファイルの ANM 一覧
+  function renderAnmCatalog() {
+    const e = state.entries.find(x => x.id === state.activeFileId);
+    if (!e || !e.model) { showFilesLevel(); return; }
+    const m = e.model, f = m.format;
+    els.fileBar.hidden = false;
+    clear(els.fileBarBadges);
+    els.fileBarBadges.appendChild(RS.UI.formatBadge(f.kind));
+    if (f.newLayout) els.fileBarBadges.appendChild(RS.UI.badgeEl("新レイアウト", "b540"));
+    if (e.plt && e.paletteMode === "plt" && m.info.bpp === 8) els.fileBarBadges.appendChild(RS.UI.badgeEl("外部 .plt", "basset"));
+    els.fileBarName.textContent = e.name;
+    els.fileBarSub.textContent = [RS.Bin.dirName(e.rel), m.sadName, "ANM " + m.animations.length].filter(Boolean).join(" ・ ");
+    const emptyTotal = m.animations.filter(a => !(a.frameCount > 0)).length;
+    els.btnEmptyAnms.hidden = emptyTotal === 0;
+    els.btnEmptyAnms.textContent = "空の ANM を表示 (" + emptyTotal + ")";
+    els.btnEmptyAnms.setAttribute("aria-pressed", state.showEmptyAnms ? "true" : "false");
+    els.formatChips.hidden = true;
+    els.searchInput.placeholder = "ANM 名・番号で絞り込み（例: 待機, 걷기, 2, #3）";
+
+    const comp = computeAnmList(e);
+    const list = comp.list, emptyCount = comp.emptyCount;
+    state.filtered = list;
+    const pageCount = Math.max(1, Math.ceil(list.length / state.pageSize));
+    state.page = clamp(state.page, 1, pageCount);
+    const start = (state.page - 1) * state.pageSize;
+    const items = list.slice(start, start + state.pageSize);
+    state.thumbs.reset();
+    clear(els.grid);
+
+    if (!items.length) {
+      els.emptyMsg.textContent = m.animations.length === 0 ? "このファイルには ANM がありません。"
+        : (state.query.trim() ? "条件に一致する ANM がありません。" : "表示できる ANM がありません。「空の ANM を表示」で空 ANM を表示できます。");
+      els.emptyMsg.classList.remove("rs-hidden");
+      els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
+      RS.UI.pager(els.pager, { page: 1, pageCount: 1, onChange: () => {} });
+      return;
+    }
+    els.emptyMsg.classList.add("rs-hidden");
+    const rightText = "全 " + m.animations.length + " ANM" + (emptyCount && !state.showEmptyAnms ? "（空 " + emptyCount + " 件は非表示）" : "") + " ・ カードをクリックすると詳細ステージ";
+    els.resultInfo.replaceChildren(
+      el("span", { text: fmtInt(list.length) + " 件中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, list.length)) + " を表示" }),
+      el("span", { text: rightText })
+    );
+
+    const frag = document.createDocumentFragment();
+    for (let k = 0; k < items.length; k++) {
+      const item = items[k], anm = m.animations[item.anmIndex];
       const nm = (m.animationNames && m.animationNames[item.anmIndex]) || "";
       const cv = el("canvas", { width: TW, height: TH });
       const meta = el("div", { class: "rs-card-meta" }, RS.UI.formatBadge(f.kind));
@@ -472,7 +639,7 @@
           el("div", { class: "rs-card-title" }, el("span", { class: "rs-card-idx", text: "#" + pad(item.anmIndex, 2) }), el("span", { class: "rs-card-label", text: nm || ("ANM " + item.anmIndex) })),
           el("div", { class: "rs-card-file", text: e.rel }),
           meta));
-      card.title = e.rel + "\n#" + item.anmIndex + " " + (nm || "(ANM 名なし)") + " — " + anm.frameCount + "F / " + anm.directCount + "方向\n形式: " + f.label + (f.detail ? " (" + f.detail + ")" : "");
+      card.title = e.rel + "\n#" + item.anmIndex + " " + (nm || "(ANM 名なし)") + " — " + anm.frameCount + "F / " + anm.directCount + "方向";
       const absPos = start + k;
       card.addEventListener("click", () => openStage(absPos));
       frag.appendChild(card);
@@ -486,8 +653,9 @@
           if (!cv.isConnected) return;
           const tmp = new RS.Renderer.FrameRenderer(mm);
           if (myItem.entry.paletteResolved) tmp.setPalette(myItem.entry.paletteResolved);
-          const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, myItem.anmIndex, 0);
-          const spr = SC.spriteForAnm(mm, myItem.anmIndex, f0, 0);
+          const dir = frontDirection(aa);
+          const f0 = mm.info.imageMode === "raw" ? 0 : firstVisibleFrame(mm, tmp, myItem.anmIndex, dir);
+          const spr = SC.spriteForAnm(mm, myItem.anmIndex, f0, dir);
           const comp = tmp.compose(spr, { color: true, blend: true, rawBlend: false, shadow: false, layer: false });
           if (!cv.isConnected) return;
           if (comp.empty) RS.Pixels.drawText(cv, "空フレーム");
@@ -497,8 +665,50 @@
     }
     els.grid.appendChild(frag);
 
-    const pagerOpts = { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); window.scrollTo(0, Math.max(0, els.catalogSection.getBoundingClientRect().top + window.scrollY - 72)); } };
-    RS.UI.pager(els.pager, pagerOpts);
+    RS.UI.pager(els.pager, { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); scrollToCatalogTop(); } });
+  }
+
+  // ---- レベル切替 ---------------------------------------------------------------------
+  function showFilesLevel() {
+    state.catalogMode = "files"; state.activeFileId = null;
+    state.query = state.filesQuery || ""; els.searchInput.value = state.query;
+    state.page = state.filesPage || 1;
+    rebuildChips();
+    renderCatalog();
+  }
+
+  function showAnmsLevel(fileId, opts) {
+    const e = state.entries.find(x => x.id === fileId);
+    if (!e || !e.model) { showFilesLevel(); return; }
+    const o = opts || {};
+    const wasSame = state.catalogMode === "anms" && state.activeFileId === fileId;
+    if (!(wasSame && o.keepQuery)) {
+      state.query = ""; els.searchInput.value = "";
+      state.page = 1;
+      state.showEmptyAnms = false;
+      // フレームのある ANM が 1 つも無いファイルは空 ANM を表示しておく
+      if (!e.model.animations.some(a => a.frameCount > 0)) state.showEmptyAnms = true;
+    }
+    state.catalogMode = "anms"; state.activeFileId = fileId;
+    rebuildChips();
+    renderCatalog();
+  }
+
+  // ファイルカードのクリック: 履歴を積んで ANM 一覧へ
+  function enterFileView(fileId) {
+    if (state.catalogMode === "files") { state.filesQuery = state.query; state.filesPage = state.page; }
+    showAnmsLevel(fileId);
+    try { history.pushState({ rsView: "sadAnms", fileId }, ""); } catch (err) { /* 履歴が使えない環境では無視 */ }
+    scrollToCatalogTop();
+  }
+
+  // 「← ファイル一覧へ」
+  function requestBackToFiles() {
+    if (history.state && history.state.rsView === "sadAnms") {
+      try { history.back(); return; } catch (err) { /* fall through */ }
+    }
+    showFilesLevel();
+    scrollToCatalogTop();
   }
 
   function openErrorModal(entry) {
@@ -547,9 +757,11 @@
     els.pageHead.hidden = true; els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
     const renderer = e.stageRenderer || (e.stageRenderer = new RS.Renderer.FrameRenderer(m));
     applyEntryPalette(e); // 新規作成した renderer にも外部 .plt パレットを反映
-    const startFrame = m.info.imageMode === "raw" ? 0 : firstVisibleFrame(m, renderer, card.anmIndex, 0);
+    const anm0 = m.animations[card.anmIndex];
+    const dir0 = anm0 ? frontDirection(anm0) : 0; // 初期方向は正面 (8方向なら 4 = S)
+    const startFrame = m.info.imageMode === "raw" ? 0 : firstVisibleFrame(m, renderer, card.anmIndex, dir0);
     const st = {
-      card, cardPos: filteredPos, entry: e, model: m, anmIndex: card.anmIndex, dir: 0, frame: startFrame,
+      card, cardPos: filteredPos, entry: e, model: m, anmIndex: card.anmIndex, dir: dir0, frame: startFrame,
       zoom: 1, panX: 0, panY: 0, needsFit: true, playing: false, timer: null,
       renderer,
       scene: null, sceneKey: null, sceneError: null, filmThumbs: null, filmCards: [], live: null, liveEls: {}
@@ -564,7 +776,7 @@
       else { history.pushState(histState, ""); st.historyPushed = true; }
     } catch (err) { st.historyPushed = hadStage ? prevHistoryPushed : false; }
     state.lastStage = { pos: filteredPos, fileId: e.id, anmIndex: card.anmIndex };
-    els.btnPlay.textContent = "▶ 再生";
+    setText(els.btnPlay, "▶ 再生");
     els.bgSelect.value = state.view.bg;
     window.scrollTo(0, 0);
 
@@ -585,21 +797,33 @@
     backToCatalog();
   }
 
-  // ブラウザ / マウスの戻る・進む
+  // ブラウザ / マウスの戻る・進む (ファイル一覧 ⇄ ANM 一覧 ⇄ 詳細ステージ)
   function onHistoryPop(ev) {
-    const s = ev.state;
-    if (s && s.rsView === "sadStage" && !state.stage) {
+    const s = ev.state || { rsView: "sadCatalog" };
+    if (s.rsView === "sadStage") {
       // 「進む」で詳細ステージを再表示
-      let pos = -1;
-      const ls = state.lastStage;
-      if (ls) {
-        const c = state.filtered[ls.pos];
-        if (c && !c.error && c.entry && c.entry.id === s.fileId && c.anmIndex === s.anmIndex) pos = ls.pos;
+      if (state.stage) return;
+      const entry = state.entries.find(x => x.id === s.fileId && x.model);
+      if (!entry) return;
+      if (state.catalogMode !== "anms" || state.activeFileId !== entry.id) showAnmsLevel(entry.id, { fromHistory: true });
+      let pos = state.filtered.findIndex(c => !c.error && c.entry && c.entry.id === s.fileId && c.anmIndex === s.anmIndex);
+      if (pos < 0) {
+        const a = entry.model.animations[s.anmIndex];
+        if (a && !(a.frameCount > 0) && !state.showEmptyAnms) {
+          state.showEmptyAnms = true; renderCatalog();
+          pos = state.filtered.findIndex(c => c.entry.id === s.fileId && c.anmIndex === s.anmIndex);
+        }
       }
-      if (pos < 0) pos = state.filtered.findIndex(c => !c.error && c.entry && c.entry.id === s.fileId && c.anmIndex === s.anmIndex);
-      if (pos >= 0) { openStage(pos, { fromHistory: true }); return; }
+      if (pos >= 0) openStage(pos, { fromHistory: true });
+      return;
     }
     if (state.stage) backToCatalog({ fromHistory: true });
+    if (s.rsView === "sadAnms") {
+      const entry = state.entries.find(x => x.id === s.fileId && x.model);
+      if (entry && (state.catalogMode !== "anms" || state.activeFileId !== entry.id)) showAnmsLevel(entry.id, { fromHistory: true });
+      return;
+    }
+    if (state.catalogMode === "anms") showFilesLevel();
   }
 
   function backToCatalog() {
@@ -718,15 +942,19 @@
     });
   }
 
+  // 再生中は毎フレーム呼ばれるため、値が変わったときだけ DOM を書き換える (ボタンの再描画ちらつき防止)
+  function setText(node, text) { if (node && node.textContent !== text) node.textContent = text; }
+
   function updateTransport(st) {
     const a = currentAnm(st);
     const n = a ? a.frameCount : 0;
     const multi = n > 1;
-    els.btnPlay.disabled = !multi;
-    els.btnPrevFrame.disabled = !multi;
-    els.btnNextFrame.disabled = !multi;
-    els.btnPlay.textContent = st.playing ? "■ 停止" : "▶ 再生";
-    els.framePos.textContent = n > 0 ? (((st.frame % n) + n) % n + 1) + " / " + n : "0 / 0";
+    const dis = !multi;
+    if (els.btnPlay.disabled !== dis) els.btnPlay.disabled = dis;
+    if (els.btnPrevFrame.disabled !== dis) els.btnPrevFrame.disabled = dis;
+    if (els.btnNextFrame.disabled !== dis) els.btnNextFrame.disabled = dis;
+    setText(els.btnPlay, st.playing ? "■ 停止" : "▶ 再生");
+    setText(els.framePos, n > 0 ? (((st.frame % n) + n) % n + 1) + " / " + n : "0 / 0");
   }
 
   // =====================================================================================
@@ -1090,11 +1318,11 @@
     const live = buildLiveInfo(st);
     st.live = live;
     const L = st.liveEls || {};
-    if (L.runtime) L.runtime.textContent = live.runtime + "  (不透明度 " + live.opacity + ")";
-    if (L.spr) L.spr.textContent = live.spr;
-    if (L.size) L.size.textContent = live.size;
-    if (L.anchor) L.anchor.textContent = live.anchor;
-    if (L.link) L.link.textContent = live.link;
+    setText(L.runtime, live.runtime + "  (不透明度 " + live.opacity + ")");
+    setText(L.spr, live.spr);
+    setText(L.size, live.size);
+    setText(L.anchor, live.anchor);
+    setText(L.link, live.link);
   }
 
   function updateOverlay(st) {
@@ -1114,7 +1342,8 @@
     if (live.link !== "なし") lines.push("LINK   " + live.link);
     const attItems = st.scene ? Object.values(st.scene.ordered.layers).filter(Boolean) : [];
     for (const it of attItems) lines.push(SC.ATTACHMENT_LABELS[it.slot] + "   " + it.model.name + " / SPR " + it.sprite + (it.effectiveBack ? " [BACK]" : ""));
-    ov.textContent = lines.join("\n");
+    const text = lines.join("\n");
+    if (st._overlayText !== text) { ov.textContent = text; st._overlayText = text; }
     ov.hidden = false;
   }
 
@@ -1232,7 +1461,7 @@
   function stopPlaybackInternal() {
     const st = state.stage; if (!st) return;
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
-    if (st.playing) { st.playing = false; els.btnPlay.textContent = "▶ 再生"; }
+    if (st.playing) { st.playing = false; setText(els.btnPlay, "▶ 再生"); }
   }
 
   function togglePlay() {

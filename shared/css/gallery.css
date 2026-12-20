@@ -14,6 +14,17 @@
 .rs-summary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rs-stat-sep { width: 1px; height: 16px; background: var(--line); }
 
+/* ---- file bar (ANM view header) ---------------------------------------------- */
+.rs-filebar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 10px 12px; margin-bottom: 10px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm);
+}
+.rs-filebar-main { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; min-width: 0; flex: 1 1 260px; }
+.rs-filebar-name { font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+.rs-filebar-sub { font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.rs-filebar .rs-toggle { margin-left: auto; }
+
 /* ---- filter bar -------------------------------------------------------------- */
 .rs-filterbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px;
@@ -40,10 +51,12 @@
   background: var(--surface); color: inherit;
   border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
   box-shadow: var(--shadow-sm); cursor: pointer;
-  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease;
+  transition: box-shadow .12s ease, border-color .12s ease;
 }
-.rs-card:hover { transform: translateY(-2px); border-color: var(--accent-line); box-shadow: var(--shadow); }
-.rs-card:active { transform: translateY(0); }
+/* ホバーで transform (位置) を動かすと、端の境目でカーソルが外れて通常⇄強調を高速に往復し震えるため、
+   位置は変えず色・枠・影だけで強調する */
+.rs-card:hover { border-color: var(--accent-line); box-shadow: 0 0 0 2px rgba(200, 68, 45, .16), var(--shadow); }
+.rs-card:active { border-color: var(--line-strong); box-shadow: var(--shadow-sm); }
 .rs-card-thumb {
   position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;
   background-color: #f4f0e8;
@@ -161,9 +174,10 @@
   flex: none; width: 98px; padding: 5px; border-radius: 11px;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
   display: flex; flex-direction: column; gap: 3px; cursor: pointer; text-align: center;
-  transition: border-color .12s, box-shadow .12s, transform .12s;
+  transition: border-color .12s, box-shadow .12s, background .12s;
 }
-.rs-film-card:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.rs-film-card:hover { border-color: var(--accent-line); background: #fffaf8; box-shadow: var(--shadow-sm); }
+.rs-film-card:active { background: var(--surface-3); }
 .rs-film-card.is-active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(200, 68, 45, .2); background: #fff8f5; }
 .rs-film-thumb {
   width: 86px; height: 76px; border-radius: 7px; overflow: hidden; background-color: #f4f0e8;
