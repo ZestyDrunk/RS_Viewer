@@ -305,16 +305,18 @@ RS.UI = (() => {
       return b;
     };
     container.appendChild(btn("‹ 前へ", page - 1, { cls: "rs-page-nav", disabled: page <= 1 }));
+    const numsWrap = el("div", { class: "rs-page-nums" });
     const set = new Set([1, pages, page - 2, page - 1, page, page + 1, page + 2]);
     const nums = Array.from(set).filter(n => n >= 1 && n <= pages).sort((a, b) => a - b);
     let prev = 0;
     for (const n of nums) {
-      if (prev && n - prev > 1) container.appendChild(el("span", { class: "rs-page-gap", text: "…" }));
-      container.appendChild(btn(String(n), n, { current: n === page, cls: n === page ? "is-current" : "" }));
+      if (prev && n - prev > 1) numsWrap.appendChild(el("span", { class: "rs-page-gap", text: "…" }));
+      numsWrap.appendChild(btn(String(n), n, { current: n === page, cls: n === page ? "is-current" : "" }));
       prev = n;
     }
+    if (!o.hideInfo) numsWrap.appendChild(el("span", { class: "rs-page-info", text: page + " / " + pages + " ページ" }));
+    container.appendChild(numsWrap);
     container.appendChild(btn("次へ ›", page + 1, { cls: "rs-page-nav", disabled: page >= pages }));
-    container.appendChild(el("span", { class: "rs-page-info", text: page + " / " + pages + " ページ" }));
   }
 
   function scrollToEl(container, target, axis) {

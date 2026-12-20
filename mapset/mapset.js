@@ -28,7 +28,7 @@
     ["dropSection", "dropzone", "btnPick", "btnPickFolder", "catalogSection", "summaryStats",
      "btnAdd", "btnAddFolder", "btnClear", "folderChips", "btnFolderPrev", "btnFolderNext", "searchInput", "typeChips", "pageSizeSelect",
      "resultInfo", "pagerTop", "thumbGrid", "emptyMsg", "pager",
-     "previewBadges", "previewName", "previewSub", "btnPrevItem", "btnNextItem", "itemPos",
+     "previewBadges", "previewName", "btnPrevItem", "btnNextItem", "itemPos",
      "previewWrap", "previewCanvas", "previewMsg", "btnZoomOut", "btnZoomIn", "btnZoomFit", "btnZoomOne",
      "zoomLabel", "frameGroup", "btnPrevFrame", "framePos", "btnNextFrame", "bgSelect", "previewInfo"
     ].forEach(id => { els[id] = $(id); });
@@ -347,7 +347,7 @@
     els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
     clear(els.folderChips); clear(els.typeChips); clear(els.thumbGrid); clear(els.previewBadges);
     clear(els.previewInfo); els.previewMsg.hidden = true;
-    els.previewName.textContent = "素材を選択してください"; els.previewSub.textContent = "";
+    els.previewName.textContent = "素材を選択してください";
     els.frameGroup.hidden = true; els.zoomLabel.textContent = "100%";
     els.summaryStats.replaceChildren();
     RS.UI.toast("一覧をクリアしました");
@@ -468,13 +468,13 @@
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
+    const pageText = pageCount > 1 ? "（" + state.page + " / " + pageCount + " ページ）" : "";
     els.resultInfo.replaceChildren(
-      el("span", { text: fmtInt(state.filtered.length) + " 素材中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, state.filtered.length)) + " を表示" }),
-      el("span", { text: "クリックで右に表示" })
+      el("span", { text: fmtInt(state.filtered.length) + " 素材中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, state.filtered.length)) + " を表示" + pageText })
     );
     const onChange = p => { state.page = p; renderList(); keepSelectionOnPage(); };
-    RS.UI.pager(els.pager, { page: state.page, pageCount, compact: true, onChange });
-    RS.UI.pager(els.pagerTop, { page: state.page, pageCount, compact: true, onChange });
+    RS.UI.pager(els.pager, { page: state.page, pageCount, compact: true, hideInfo: true, onChange });
+    RS.UI.pager(els.pagerTop, { page: state.page, pageCount, compact: true, hideInfo: true, onChange });
 
     const frag = document.createDocumentFragment();
     for (const item of items) {
@@ -629,7 +629,7 @@
     state.previewItem = null; state.previewModel = null; state.previewFrame = 0;
     state.viewport.setContent(null);
     clear(els.previewBadges); clear(els.previewInfo);
-    els.previewName.textContent = "素材を選択してください"; els.previewSub.textContent = "";
+    els.previewName.textContent = "素材を選択してください";
     els.previewMsg.hidden = true; els.frameGroup.hidden = true;
     els.zoomLabel.textContent = "100%";
     updateItemPos(); updateNavButtons();
@@ -647,8 +647,6 @@
     els.previewBadges.appendChild(RS.UI.badgeEl("MapSet", "bmapset"));
     els.previewBadges.appendChild(RS.UI.badgeEl(item.typeLabel, "bplain"));
     els.previewName.textContent = item.type === "mpr" ? item.entry.name + " #" + pad(item.tileIndex, 4) : item.entry.name;
-    const g = state.groups.find(x => x.key === state.activeGroupKey);
-    els.previewSub.textContent = (g ? g.label + " ・ " : "") + item.typeLabel;
   }
 
   function renderPreviewInfo(item, w, h, frameIndex, frameCount, size, extra) {

@@ -361,7 +361,14 @@ body:not([data-page="portal"]) .rs-page { padding-top: 12px; }
 @keyframes rs-toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* ---- pager ------------------------------------------------------------------------------------- */
-.rs-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 18px 0 4px; }
+/* 前へ/次へを左右端に固定し、ページ番号・省略記号の増減で矢印の位置が動かないようにする */
+.rs-pager {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 6px;
+  width: 100%; max-width: 660px; margin-left: auto; margin-right: auto; padding: 18px 0 4px;
+}
+.rs-pager > .rs-page-nav:first-child { justify-self: start; }
+.rs-pager > .rs-page-nav:last-child { justify-self: end; }
+.rs-page-nums { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
 .rs-page-btn {
   min-width: 36px; height: 36px; padding: 0 10px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
@@ -376,6 +383,7 @@ body:not([data-page="portal"]) .rs-page { padding-top: 12px; }
 .rs-page-info { color: var(--ink-3); font-size: 12.5px; margin-left: 8px; }
 /* 一覧上部のコンパクトページ送り: 縦幅を抑えてグリッド上に 1 行だけ置く */
 .rs-pager.is-compact { gap: 4px; padding: 0 2px 10px; }
+.rs-pager.is-compact .rs-page-nums { gap: 4px; }
 .rs-pager.is-compact .rs-page-btn { min-width: 28px; height: 26px; padding: 0 8px; border-radius: 7px; font-size: 12px; line-height: 1; white-space: nowrap; }
 .rs-pager.is-compact .rs-page-nav { padding: 0 10px; }
 .rs-pager.is-compact .rs-page-gap { padding: 0 1px; font-size: 12px; }
