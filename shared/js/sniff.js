@@ -11,6 +11,11 @@ RS.Sniff = (() => {
   const SMI_HEAD = H("c0ccb9ccc1f620b5a5c0ccc5cd00");
   const ENC_MAGIC = "RS_SAD_ENC_V1";
   const RAWASST_MAGIC = "RAWASST";
+  const MPR_MAGIC = "MPR File Version";
+  // CP949 "붉은 보석 오브젝트 데이터" (+ optional " 2")
+  const REG_ROD = H("bad3c0ba20bab8bcae20bfc0baeac1a7c6ae20b5a5c0ccc5cd");
+  // CP949 "붉은 보석 건물 데이터" (+ optional " 2")
+  const REG_RBD = H("bad3c0ba20bab8bcae20b0c7b9b020b5a5c0ccc5cd");
 
   const LABELS = {
     OLD540: "旧540 SAD",
@@ -19,6 +24,10 @@ RS.Sniff = (() => {
     SD: "SD スプライトバンク",
     SMI: "SMI 画像バンク",
     RAWASST: "RAWASST .asset",
+    MAPSET_MPR: "MPR タイル",
+    MAPSET_RSO: "RSO 固定オブジェクト",
+    MAPSET_RFO: "RFO 自由オブジェクト",
+    MAPSET_RBD: "RBD 建物",
     IMAGE: "画像",
     UNKNOWN: "不明"
   };
@@ -128,6 +137,22 @@ RS.Sniff = (() => {
       out.kind = "RAWASST"; out.label = LABELS.RAWASST;
       out.version = u32(head, 8);
       return out;
+    }
+    if (size >= 46 && matchMagicAscii(head, 0, MPR_MAGIC)) {
+      out.kind = "MAPSET"; out.mapsetType = "MPR"; out.label = LABELS.MAPSET_MPR;
+      return out;
+    }
+    if (size >= 64 && u32(head, 0) === size) {
+      if (matchReg(head, 4, REG_RBD)) {
+        out.kind = "MAPSET"; out.mapsetType = "RBD"; out.label = LABELS.MAPSET_RBD;
+        return out;
+      }
+      if (matchReg(head, 4, REG_ROD)) {
+        const isRfo = /\.rfo$/i.test(String(name || ""));
+        out.kind = "MAPSET"; out.mapsetType = isRfo ? "RFO" : "RSO";
+        out.label = isRfo ? LABELS.MAPSET_RFO : LABELS.MAPSET_RSO;
+        return out;
+      }
     }
     const img = imageInfo(head, size);
     if (img) {

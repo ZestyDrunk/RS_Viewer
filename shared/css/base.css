@@ -177,6 +177,7 @@ canvas { display: block; }
 .rs-b-sd { background: var(--purple-soft); color: var(--purple); }
 .rs-b-smi { background: var(--rose-soft); color: var(--rose); }
 .rs-b-asset { background: var(--green-soft); color: var(--green); }
+.rs-b-bmapset, .rs-b-mapset { background: #e5efe6; color: #34633a; }
 .rs-b-img { background: #e4edf1; color: #2f5a70; }
 .rs-b-err { background: var(--danger-soft); color: var(--danger); }
 .rs-b-plain { background: #eceae4; color: var(--ink-2); }

@@ -3,9 +3,10 @@
   "use strict";
   const { $, el, clear, fmtBytes, fmtInt } = RS.DOM;
   const MAX_HANDOFF = 256 * 1024 * 1024; // 256 MB
-  const ORDER = ["sad", "sd", "smi", "asset", "images"];
+  const ORDER = ["sad", "mapset", "sd", "smi", "asset", "images"];
   const TARGETS = {
     sad: { label: "SAD ビューア", href: "sad/index.html", badgeKind: "C4", short: "SAD", cls: "bc4" },
+    mapset: { label: "MapSet ビューア", href: "mapset/index.html", badgeKind: "MAPSET", short: "MapSet", cls: "bmapset" },
     sd: { label: "SD ビューア", href: "sd/index.html", badgeKind: "SD", short: "SD", cls: "bsd" },
     smi: { label: "SMI ビューア", href: "smi/index.html", badgeKind: "SMI", short: "SMI", cls: "bsmi" },
     asset: { label: "Asset ビューア", href: "asset/index.html", badgeKind: "RAWASST", short: "ASSET", cls: "basset" },
@@ -32,7 +33,7 @@
     busy = true;
     const oldLabel = els.btnPick.textContent;
     els.btnPick.disabled = true; els.btnPick.textContent = "判定中…";
-    const groups = { sad: [], sd: [], smi: [], asset: [], images: [] };
+    const groups = { sad: [], mapset: [], sd: [], smi: [], asset: [], images: [] };
     const unsupported = [];
     for (const e of entries) {
       const item = { entry: e, name: e.name, path: e.path, rel: e.rel, size: e.size, label: "" };
@@ -46,6 +47,7 @@
         const head = new Uint8Array(await e.file.slice(0, Math.min(64, e.size)).arrayBuffer());
         const sn = RS.Sniff.detectHead(head, e.size, e.name);
         if (sn.kind === "OLD540" || sn.kind === "C4" || sn.kind === "ENC_V1") { item.label = sn.label; groups.sad.push(item); }
+        else if (sn.kind === "MAPSET") { item.label = sn.label; groups.mapset.push(item); }
         else if (sn.kind === "SD") { item.label = sn.label; groups.sd.push(item); }
         else if (sn.kind === "SMI") { item.label = sn.label; groups.smi.push(item); }
         else if (sn.kind === "RAWASST") { item.label = sn.label + " v" + sn.version; groups.asset.push(item); }

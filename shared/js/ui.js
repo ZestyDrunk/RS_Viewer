@@ -231,6 +231,7 @@ RS.UI = (() => {
   const BADGE = {
     OLD540: ["旧540", "b540"], C4: ["!C4", "bc4"], ENC_V1: ["ENC_V1", "benc"],
     SD: ["SD", "bsd"], SMI: ["SMI", "bsmi"], RAWASST: ["ASSET", "basset"],
+    MAPSET: ["MapSet", "bmapset"],
     IMAGE: ["画像", "bimg"], ERROR: ["エラー", "berr"], PLAIN: ["—", "bplain"]
   };
   function badgeEl(text, cls) { return el("span", { class: "rs-badge rs-b-" + (cls || "bplain"), text }); }
