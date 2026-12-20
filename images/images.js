@@ -15,7 +15,7 @@
   function init() {
     ["dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnClear", "searchInput", "formatChips",
-     "brightnessGroup", "resultInfo", "grid", "emptyMsg", "pager"].forEach(id => { els[id] = $(id); });
+     "brightnessGroup", "resultInfo", "grid", "emptyMsg", "pager", "pagerTop"].forEach(id => { els[id] = $(id); });
     state.thumbs = new RS.Thumbs();
 
     els.btnPick.addEventListener("click", () => pick(false));
@@ -242,6 +242,7 @@
 
     const pagerOpts = { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); scrollToCatalog(); } };
     RS.UI.pager(els.pager, pagerOpts);
+    RS.UI.pager(els.pagerTop, Object.assign({}, pagerOpts, { compact: true }));
     if (scrollTop) scrollToCatalog();
   }
 

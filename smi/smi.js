@@ -13,7 +13,7 @@
   function init() {
     ["dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnClear", "fileChips", "searchInput", "pageSizeSelect",
-     "resultInfo", "grid", "emptyMsg", "pager"].forEach(id => { els[id] = $(id); });
+     "resultInfo", "grid", "emptyMsg", "pager", "pagerTop"].forEach(id => { els[id] = $(id); });
     state.thumbs = new RS.Thumbs();
 
     els.btnPick.addEventListener("click", () => pick(false));
@@ -202,6 +202,7 @@
       els.emptyMsg.classList.remove("rs-hidden");
       els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
       RS.UI.pager(els.pager, { page: 1, pageCount: 1, onChange: () => {} });
+      RS.UI.pager(els.pagerTop, { page: 1, pageCount: 1, onChange: () => {}, compact: true });
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
@@ -244,6 +245,7 @@
 
     const pagerOpts = { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); scrollToCatalog(); } };
     RS.UI.pager(els.pager, pagerOpts);
+    RS.UI.pager(els.pagerTop, Object.assign({}, pagerOpts, { compact: true }));
     if (scrollTop) scrollToCatalog();
   }
 

@@ -290,9 +290,12 @@ RS.UI = (() => {
   // ---- pager ------------------------------------------------------------------------
   function pager(container, o) {
     clear(container);
+    container.classList.remove("rs-pager", "is-compact");
     const pages = Math.max(1, o.pageCount | 0), page = Math.min(pages, Math.max(1, o.page | 0));
-    if (pages <= 1) return;
+    if (pages <= 1) { container.hidden = true; return; }
+    container.hidden = false;
     container.classList.add("rs-pager");
+    if (o.compact) container.classList.add("is-compact");
     const btn = (label, target, opt) => {
       const b = el("button", { class: "rs-page-btn" + ((opt && opt.cls) ? " " + opt.cls : ""), type: "button", text: label });
       if (opt && opt.disabled) b.disabled = true;

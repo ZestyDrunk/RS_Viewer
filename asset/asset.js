@@ -33,7 +33,7 @@
   function init() {
     ["pageHead", "dropSection", "dropzone", "btnPickAsset", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAddAsset", "btnAddFolder", "btnClear", "searchInput", "categoryChips",
-     "resultInfo", "grid", "emptyMsg", "pager",
+     "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageTitle", "stageSub", "assetStageWrap", "assetCanvas", "assetMsg",
      "btnZoomOut", "btnZoomIn", "btnFit", "zoomLabel", "animGroup", "btnPlay", "btnPrevFrame", "frameLabel", "btnNextFrame",
      "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo"].forEach(id => { els[id] = $(id); });
@@ -385,6 +385,7 @@
       els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
       const po = { page: 1, pageCount: 1, onChange: () => {} };
       RS.UI.pager(els.pager, po);
+      RS.UI.pager(els.pagerTop, Object.assign({}, po, { compact: true }));
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
@@ -451,6 +452,7 @@
     els.grid.appendChild(frag);
     const pagerOpts = { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); window.scrollTo(0, Math.max(0, els.catalogSection.getBoundingClientRect().top + window.scrollY - 72)); } };
     RS.UI.pager(els.pager, pagerOpts);
+    RS.UI.pager(els.pagerTop, Object.assign({}, pagerOpts, { compact: true }));
   }
 
   // ---- stage ---------------------------------------------------------------------------------

@@ -56,7 +56,7 @@
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "parseStatus", "parseLabel", "parseSub", "parseFill",
      "fileBar", "btnBackToFiles", "fileBarBadges", "fileBarName", "fileBarSub", "btnEmptyAnms", "filterBar",
-     "resultInfo", "grid", "emptyMsg", "pager",
+     "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
      "anmNavRow", "btnAnmPrev", "btnAnmNext", "anmNavStrip",
@@ -891,6 +891,10 @@
     const y = els.catalogSection.getBoundingClientRect().top + window.scrollY - 72;
     window.scrollTo(0, Math.max(0, y));
   }
+  function updatePagers(opts) {
+    RS.UI.pager(els.pager, opts);
+    RS.UI.pager(els.pagerTop, Object.assign({}, opts, { compact: true }));
+  }
 
   // ---- 2 段階カタログ: ファイル一覧 (1 SAD = 1 カード) → ANM 一覧 (選択ファイル) --------------------
   function fileSearchHay(e) {
@@ -955,7 +959,7 @@
     );
   }
   function updateFilePager(pageCount) {
-    RS.UI.pager(els.pager, {
+    updatePagers({
       page: state.page, pageCount,
       onChange: p => { state.page = p; state.filesPage = p; renderCatalog(); scrollToCatalogTop(); }
     });
@@ -1042,7 +1046,7 @@
         els.emptyMsg.classList.remove("rs-hidden");
         els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
       }
-      RS.UI.pager(els.pager, { page: 1, pageCount: 1, onChange: () => {} });
+      updatePagers({ page: 1, pageCount: 1, onChange: () => {} });
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
@@ -1121,7 +1125,7 @@
         : (state.query.trim() ? "条件に一致する ANM がありません。" : "表示できる ANM がありません。「空の ANM を表示」で空 ANM を表示できます。");
       els.emptyMsg.classList.remove("rs-hidden");
       els.resultInfo.replaceChildren(el("span", { text: "0 件" }));
-      RS.UI.pager(els.pager, { page: 1, pageCount: 1, onChange: () => {} });
+      updatePagers({ page: 1, pageCount: 1, onChange: () => {} });
       return;
     }
     els.emptyMsg.classList.add("rs-hidden");
@@ -1176,7 +1180,7 @@
     }
     els.grid.appendChild(frag);
 
-    RS.UI.pager(els.pager, { page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); scrollToCatalogTop(); } });
+    updatePagers({ page: state.page, pageCount, onChange: p => { state.page = p; renderCatalog(); scrollToCatalogTop(); } });
   }
 
   // ---- レベル切替 ---------------------------------------------------------------------
