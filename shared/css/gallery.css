@@ -166,28 +166,33 @@
 
 .rs-stage-controls {
   display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm);
+  padding: 9px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm);
 }
 /* 操作枠内の 4 ブロック (ANM / 再生・向き / 表示 / 保存): 細い縦線の代わりに薄い枠で区切る */
 .rs-ctrl-block {
   display: flex; align-items: center; gap: 10px; min-width: 0;
-  padding: 8px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 6px 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
 }
 .rs-ctrl-title {
   flex: 0 0 68px; font-size: 12px; font-weight: 800; line-height: 1.25;
   letter-spacing: .02em; color: var(--ink-2); white-space: nowrap;
 }
-.rs-ctrl-block-body { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.rs-ctrl-cluster { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.rs-ctrl-block .rs-select { height: 32px; padding: 4px 26px 4px 9px; font-size: 12.5px; }
-.rs-ctrl-block .rs-toggle { min-height: 31px; padding: 5px 10px; gap: 6px; border-radius: 8px; font-size: 12.5px; }
+.rs-ctrl-block-body { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+/* ブロック内の個別グループ (再生・フレーム / 再生速度 / 方向 / レイヤー / 背景 / パレット など): さらに薄い枠で区切る */
+.rs-ctrl-sub {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+  padding: 3px 7px; background: var(--surface); border: 1px solid #cfc6b6; border-radius: 8px;
+}
+.rs-ctrl-sub .rs-ctrl-label { margin-right: 0; }
+.rs-ctrl-block .rs-select { height: 31px; padding: 4px 24px 4px 8px; font-size: 12.5px; }
+.rs-ctrl-block .rs-toggle { min-height: 30px; padding: 4px 8px; gap: 5px; border-radius: 8px; font-size: 12.5px; }
 .rs-ctrl-block .rs-toggle::before { width: 8px; height: 8px; }
 .rs-ctrl-block .rs-toggle:disabled,
 .rs-ctrl-block .rs-toggle:disabled[aria-pressed="true"] { opacity: 1; background: var(--surface); border-style: dashed; border-color: var(--line); color: #a1998b; }
 .rs-ctrl-block .rs-toggle:disabled::before,
 .rs-ctrl-block .rs-toggle:disabled[aria-pressed="true"]::before { background: #e4ded2; border-color: #cfc6b6; }
 .rs-ctrl-block .rs-seg { background: var(--surface); border-color: var(--line); padding: 2px; }
-.rs-ctrl-block .rs-seg-btn { min-height: 27px; padding: 3px 10px; }
+.rs-ctrl-block .rs-seg-btn { min-height: 25px; padding: 3px 10px; }
 .rs-ctrl-block .rs-seg-btn.is-active,
 .rs-ctrl-block .rs-seg-btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); box-shadow: none; }
 .rs-dir-value { min-width: 40px; }
@@ -200,9 +205,9 @@
 .rs-ctrl-play { min-width: 96px; }
 .rs-ctrl-select { width: auto; min-width: 150px; max-width: 220px; }
 /* ANM 項目ナビ (操作枠の最上段) */
-.rs-anm-nav .rs-anm-block-body { flex-wrap: wrap; gap: 6px 10px; }
-.rs-anm-nav-main { display: flex; flex: 1 1 420px; min-width: 0; align-items: center; gap: 4px; }
-.rs-anm-move { flex: none; gap: 6px; }
+.rs-anm-nav .rs-anm-block-body { flex-wrap: wrap; gap: 6px 8px; }
+.rs-ctrl-sub.rs-anm-nav-sub { flex: 1 1 420px; min-width: 0; align-items: center; gap: 2px; padding: 2px 4px; }
+.rs-ctrl-sub.rs-anm-move { flex: none; gap: 6px; }
 .rs-anm-scroll {
   flex: none; width: 28px; min-height: 28px; padding: 0;
   border-color: transparent; background: transparent; box-shadow: none; color: var(--ink-3);
@@ -391,8 +396,9 @@
   .rs-ctrl-block { flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; padding: 8px 10px; }
   .rs-ctrl-title { flex-basis: 100%; }
   .rs-ctrl-block-body { flex-basis: 100%; }
-  .rs-anm-nav-main { flex-basis: 100%; }
-  .rs-anm-move { flex-wrap: wrap; }
+  .rs-ctrl-sub { flex-wrap: wrap; }
+  .rs-ctrl-sub.rs-anm-nav-sub { flex-basis: 100%; }
+  .rs-ctrl-sub.rs-anm-move { flex-wrap: wrap; }
   .rs-save-note { margin-left: 0; }
   .rs-info-grid { grid-template-columns: 1fr; }
   .rs-summary-actions { width: 100%; }
