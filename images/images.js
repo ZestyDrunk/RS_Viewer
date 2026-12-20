@@ -8,7 +8,7 @@
   const state = {
     entries: [], filtered: [], query: "", filter: "all", page: 1, pageSize: 60,
     thumbs: null, busy: false, viewer: null, nextId: 1,
-    brightness: 1, viewerApplyBrightness: null // 表示用の明るさ補正 (1 / 2 / 4)
+    brightness: 1, viewerApplyBrightness: null // 表示用の明るさ補正 (1 / 2 / 3)
   };
   const els = {};
 
@@ -140,9 +140,9 @@
     );
   }
 
-  // 表示用の明るさ補正 (標準 / ×2 / ×4)。一覧のサムネイルと拡大モーダルに同じ設定を適用する。
+  // 表示用の明るさ補正 (標準 / ×2 / ×3)。一覧のサムネイルと拡大モーダルに同じ設定を適用する。
   function setBrightness(b) {
-    if (b !== 2 && b !== 4) b = 1;
+    if (b !== 2 && b !== 3) b = 1;
     if (state.brightness === b) { syncBrightnessUI(); return; }
     state.brightness = b;
     syncBrightnessUI();
@@ -261,7 +261,7 @@
     const btnFit = el("button", { class: "rs-btn is-sm", type: "button", text: "全体表示" });
     const posLabel = el("span", { class: "rs-ctrl-value", text: (pos + 1) + " / " + list.length });
     const brightSeg = el("div", { class: "rs-seg", attrs: { role: "group", "aria-label": "表示の明るさ（閲覧用）" } });
-    for (const b of [1, 2, 4]) {
+    for (const b of [1, 2, 3]) {
       const btn = el("button", { class: "rs-seg-btn", type: "button", text: b === 1 ? "標準" : "×" + b, dataset: { bright: String(b) } });
       btn.addEventListener("click", () => setBrightness(b));
       brightSeg.appendChild(btn);
