@@ -116,6 +116,18 @@ RS.Files = (() => {
 
   function entryToRef(e) { return makeRef(e.file, e.size); }
 
+  // File System Access API のハンドル (showDirectoryPicker) から File を遅延取得する。
+  // 取得済み (従来の input / ドロップ) ならそのまま返す。SAD の lazySize 用。
+  async function ensureFile(entry) {
+    if (entry.file) return entry.file;
+    if (entry.handle && typeof entry.handle.getFile === "function") {
+      const f = await entry.handle.getFile();
+      entry.file = f;
+      return f;
+    }
+    return null;
+  }
+
   // Create a File from a transferred ArrayBuffer (handoff).
   function fileFromBuffer(name, buffer) {
     try { return new File([buffer], RS.Bin.baseName(name)); }
@@ -124,5 +136,5 @@ RS.Files = (() => {
 
   function refFromEntry(e) { return { id: e.id, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: entryToRef(e) }; }
 
-  return { fromFileList, collectFromDrop, stripCommonRoot, makeRef, entryToRef, refFromEntry, fileFromBuffer, extOf, norm };
+  return { fromFileList, collectFromDrop, stripCommonRoot, makeRef, entryToRef, ensureFile, refFromEntry, fileFromBuffer, extOf, norm };
 })();

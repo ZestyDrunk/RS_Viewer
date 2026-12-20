@@ -174,22 +174,17 @@
   // =====================================================================================
   function pick(folder) {
     if (state.busy || RS.UI.isPicking()) { RS.UI.toast("読み込み中です"); return; }
-    // フォルダー選択はブラウザの列挙に時間がかかるため、ダイアログを開く前から busy バーに「選別中」を出す
-    const opts = folder ? { directory: true, pickText: "フォルダーを選別中です…" } : { accept: ".sad,.sad1,.sad2,.plt,.dat", multiple: true };
-    RS.UI.pickFiles(opts).then(files => {
-      if (!files.length) return; // キャンセル / 中止 (pickFiles が事前表示を閉じる)
-      if (state.busy) { RS.UI.toast("読み込み中です"); return; }
-      let token = null;
-      if (folder) {
-        token = { cancelled: false };
-        pickToken = token;
-        RS.UI.busy("フォルダー内のファイルを選別中です…", { onCancel: () => { token.cancelled = true; pickToken = null; RS.UI.busyHide(); } });
-      }
-      let entries;
-      try { entries = RS.Files.fromFileList(files, folder ? { exts: ["sad", "sad1", "sad2", "plt", "dat"], stripRootComponent: true, lazySize: true } : undefined); }
-      catch (ex) { RS.UI.busyHide(); pickToken = null; RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
-      if (token && token.cancelled) return;
-      loadEntries(entries, folder, token);
+    if (!folder) {
+      RS.UI.pickFiles({ accept: ".sad,.sad1,.sad2,.plt,.dat", multiple: true }).then(files => {
+        if (files.length) { pickToken = null; loadEntries(RS.Files.fromFileList(files), false); }
+      });
+      return;
+    }
+    // Chrome/Edge は showDirectoryPicker (ダイアログで「開く」を押した瞬間に表示・非同期走査)、
+    // 非対応環境は input (webkitdirectory) にフォールバックする。
+    RS.UI.pickFolder({ id: "rs_sad_folder", exts: ["sad", "sad1", "sad2", "plt", "dat"], lazySize: true }).then(res => {
+      if (res.cancelled) return;
+      loadEntries(res.entries, true);
     });
   }
 
@@ -249,7 +244,9 @@
     let tableChanged = false;
     for (const te of tableEntries) {
       try {
-        const buf = new Uint8Array(await te.file.arrayBuffer());
+        const tf = await RS.Files.ensureFile(te);
+        if (!tf) continue;
+        const buf = new Uint8Array(await tf.arrayBuffer());
         if (token && token.cancelled) { RS.UI.busyHide(); pickToken = null; return; }
         if (/^308/i.test(te.name) && buf.length >= 308) { state.tables.t308 = buf.slice(0, 308); tableChanged = true; }
         else if (/^326/i.test(te.name) && buf.length >= 326) { state.tables.t326 = buf.slice(0, 326); tableChanged = true; }
@@ -270,10 +267,17 @@
       set.add(size);
     };
     for (const ent of state.entries) markSeen(ent.rel, ent.size);
+    // FSA のハンドルエントリは、rel が既出のときだけ比較用のサイズを確定する (通常は読まない)
+    for (const e of list) {
+      if (e.size == null && seenByRel.has(e.rel)) {
+        const f = await RS.Files.ensureFile(e);
+        e.size = f ? (f.size || 0) : 0;
+      }
+    }
     list = list.filter(e => {
       const set = seenByRel.get(e.rel);
       if (!set) { markSeen(e.rel, e.size == null ? null : e.size); return true; }
-      const sz = e.size != null ? e.size : (e.file.size || 0);
+      const sz = e.size != null ? e.size : (e.file ? (e.file.size || 0) : 0);
       e.size = sz;
       if (set.has(sz)) return false;
       set.add(sz); return true;
@@ -358,15 +362,19 @@
         const i = run.nextIssue++;
         if (i >= list.length) return;
         const e = list[i];
-        // lazySize の場合、ここ (ワーカー内・分割実行) で初めて File.size を読む
-        if (e.size == null) e.size = e.file.size || 0;
         const entry = {
-          id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: RS.Files.entryToRef(e),
+          id: state.nextId++, name: e.name, rel: e.rel, path: e.path, size: e.size, ref: null,
           model: null, error: null, stageRenderer: null,
           plt: null, paletteMode: "embedded", pltBank: 0, paletteManual: false, paletteResolved: null
         };
         let res;
         try {
+          // FSA のハンドルはここで初めて File 化する (lazySize の size もここで読む・ワーカー内で分散)
+          const f = await RS.Files.ensureFile(e);
+          if (!f) throw new Error("ファイルを取得できません");
+          if (entry.size == null) entry.size = f.size || 0;
+          e.size = entry.size;
+          entry.ref = RS.Files.entryToRef(e);
           const model = await RS.SadDispatch.load(entry.ref, e.name, state.tables, { id: entry.id, path: e.rel });
           res = { entry, model, error: null };
         } catch (ex) { res = { entry, model: null, error: String(ex.message || ex) }; }
@@ -444,7 +452,10 @@
           // lazySize でも .plt は File.size を読まず、読み込んだバッファ長を使う
           const item = { id: state.nextPltId++, name: e.name, rel, basename: base, banks: null, bankCount: 0, layout: "", label: "", headerCount: null, size: e.size == null ? 0 : e.size, error: null };
           try {
-            const buf = await e.file.arrayBuffer();
+            const f = await RS.Files.ensureFile(e);
+            if (cancelled()) return;
+            if (!f) throw new Error("ファイルを取得できません");
+            const buf = await f.arrayBuffer();
             if (cancelled()) return;
             item.size = buf.byteLength;
             const plt = RS.Formats.Plt.parse(buf, rel);

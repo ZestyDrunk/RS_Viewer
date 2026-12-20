@@ -72,21 +72,16 @@
 
   function pick(folder) {
     if (state.busy || RS.UI.isPicking()) { RS.UI.toast("読み込み中です"); return; }
-    // フォルダー選択はブラウザの列挙に時間がかかるため、ダイアログを開く前から busy バーに「選別中」を出す
-    const opts = folder ? { directory: true, pickText: "フォルダーを選別中です…" } : { accept: ".asset", multiple: true };
-    RS.UI.pickFiles(opts).then(files => {
-      if (!files.length) return;
-      if (state.busy) { RS.UI.toast("読み込み中です"); return; }
-      let token = null;
-      if (folder) {
-        token = { cancelled: false };
-        RS.UI.busy("フォルダー内のファイルを選別中です…", { onCancel: () => { token.cancelled = true; RS.UI.busyHide(); } });
-      }
-      let entries;
-      try { entries = RS.Files.fromFileList(files, folder ? { exts: ["asset"], stripRootComponent: true } : undefined); }
-      catch (ex) { RS.UI.busyHide(); RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
-      if (token && token.cancelled) return;
-      loadEntries(entries, folder);
+    if (!folder) {
+      RS.UI.pickFiles({ accept: ".asset", multiple: true }).then(files => {
+        if (files.length) loadEntries(RS.Files.fromFileList(files), false);
+      });
+      return;
+    }
+    // Chrome/Edge は showDirectoryPicker (開くを押した瞬間に表示・非同期走査)、非対応環境は input にフォールバック
+    RS.UI.pickFolder({ id: "rs_asset_folder", exts: ["asset"] }).then(res => {
+      if (res.cancelled) return;
+      loadEntries(res.entries, true);
     });
   }
 

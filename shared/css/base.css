@@ -297,6 +297,7 @@ canvas { display: block; }
 @keyframes rs-busy-rot { to { transform: rotate(360deg); } }
 .rs-busy-text { font-size: 13px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
 .rs-busy-sub { margin-left: auto; flex: none; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.rs-busy-note { font-size: 11.5px; line-height: 1.5; color: var(--ink-3); overflow-wrap: anywhere; }
 .rs-busy-cancel {
   flex: none; height: 26px; padding: 0 10px; border-radius: 7px;
   border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--ink-2);

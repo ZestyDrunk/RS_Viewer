@@ -100,11 +100,118 @@ RS.UI = (() => {
       if (o.pickText && "oncancel" in input) {
         preBusy = true;
         picking = true;
-        busy(o.pickText, { onCancel: abortFromBusy });
+        busy(o.pickText, { note: o.note, onCancel: abortFromBusy });
       }
       document.body.appendChild(input);
       try { input.click(); } catch (err) { settle([], true); }
     });
+  }
+
+  // ---- folder picker (File System Access API + legacy input fallback) ----------------------
+  // Chrome/Edge: showDirectoryPicker() はダイアログで「開く」を押した瞬間に解決する。
+  //   そこからディレクトリを非同期に走査し、拡張子で絞ってから必要なファイルだけ getFile() する
+  //   (大量フォルダーでも File を一括生成しないので速く、走査中も件数を表示できる)。中止で走査を中断。
+  // 非対応環境 / 使えない場合は input (webkitdirectory) にフォールバックし、ボタンを押した瞬間から
+  //   「選別中」を表示する (ブラウザの列挙は change まで無表示になるため)。
+  // opts: { id, exts, lazySize, pickText, noteText }
+  // 返り値: Promise<{ entries, cancelled }>。成功時は busy バーを表示したまま返す (呼び出し側の loadEntries が切替)。
+  const FOLDER_NOTE = "大量のファイルがある場合、内部処理でフリーズしたように見えますが処理中です。少しお待ちください";
+  const fmtCount = (n) => Number(n || 0).toLocaleString("ja-JP");
+
+  async function pickFolderInput(o) {
+    const pickText = o.pickText || "フォルダーを選別中です…";
+    const note = o.noteText == null ? FOLDER_NOTE : o.noteText;
+    const files = await pickFiles({ directory: true, pickText, note });
+    if (!files.length) return { entries: [], cancelled: true }; // キャンセル / 中止 (pickFiles が表示を閉じる)
+    const token = { cancelled: false };
+    busy("フォルダー内のファイルを選別中です…", { note, onCancel: () => { token.cancelled = true; busyHide(); } });
+    let entries;
+    try { entries = RS.Files.fromFileList(files, { exts: o.exts, stripRootComponent: true, lazySize: !!o.lazySize }); }
+    catch (ex) { busyHide(); toast("読み込めません: " + (ex.message || ex), "error"); return { entries: [], cancelled: true }; }
+    if (token.cancelled) return { entries: [], cancelled: true };
+    return { entries, cancelled: false };
+  }
+
+  async function pickFolderFsa(o) {
+    const pickText = o.pickText || "フォルダーを選別中です…";
+    const note = o.noteText == null ? FOLDER_NOTE : o.noteText;
+    picking = true;
+    let dir;
+    try {
+      dir = await window.showDirectoryPicker({ id: o.id || "rs_folder", mode: "read" });
+    } catch (ex) {
+      picking = false;
+      const n = ex && ex.name;
+      if (n === "AbortError" || n === "NotAllowedError") return { entries: [], cancelled: true };
+      return pickFolderInput(o); // この環境では使えない → 従来の input にフォールバック
+    }
+    // ここからが「ダイアログで開くを押した瞬間」。走査中も busy バーで件数を更新する。
+    const allow = new Set(Array.from(o.exts || [], x => String(x).toLowerCase()));
+    const extOfName = (name) => { const i = name.lastIndexOf("."); return i >= 0 ? name.slice(i + 1).toLowerCase() : ""; };
+    const st = { cancelled: false };
+    const cnt = { files: 0, matched: 0 };
+    const cancelWalk = () => { st.cancelled = true; busyHide(); };
+    const showWalk = () => busy(pickText, { note, sub: fmtCount(cnt.files) + " 件 / 対象 " + fmtCount(cnt.matched) + " 件", onCancel: cancelWalk });
+    showWalk();
+    const matched = [];
+    let lastTick = performance.now(), lastPaint = lastTick;
+    try {
+      const walk = async (dh, prefix) => {
+        for await (const ent of dh.values()) {
+          if (st.cancelled) return;
+          if (ent.kind === "directory") {
+            await walk(ent, prefix + ent.name + "/");
+            if (st.cancelled) return;
+          } else {
+            cnt.files++;
+            const ext = extOfName(ent.name);
+            if (allow.has(ext)) {
+              cnt.matched++;
+              const rel = prefix + ent.name;
+              matched.push({ handle: ent, name: ent.name, path: rel, rel, ext });
+            }
+          }
+          const now = performance.now();
+          if (now - lastPaint >= 80) { lastPaint = now; showWalk(); }
+          if (now - lastTick >= 24) { lastTick = now; await new Promise(r => setTimeout(r, 0)); if (st.cancelled) return; }
+        }
+      };
+      await walk(dir, "");
+    } catch (ex) {
+      busyHide(); picking = false;
+      toast("フォルダーを読み込めません: " + (ex.message || ex), "error");
+      return { entries: [], cancelled: true };
+    }
+    if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true }; }
+    showWalk(); // 最終件数を表示してから次 (getFile / .plt / 解析) へ
+    // 表示順をパス順 (大文字小文字を無視) に揃える
+    matched.sort((a, b) => { const ra = a.rel.toLowerCase(), rb = b.rel.toLowerCase(); return ra < rb ? -1 : ra > rb ? 1 : 0; });
+    const entries = [];
+    if (o.lazySize) {
+      // SAD: File 化・size 取得は解析ワーカー内で必要になった時点で行う (ここでは読まない)
+      for (const m of matched) entries.push({ file: null, handle: m.handle, name: m.name, path: m.path, rel: m.rel, size: null, ext: m.ext });
+    } else {
+      // SD/SMI/Asset/画像: 対象ファイルだけ getFile して size を確定する (件数は少ない)
+      const total = matched.length;
+      for (let i = 0; i < total; i++) {
+        if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true }; }
+        const m = matched[i];
+        try {
+          const f = await m.handle.getFile();
+          entries.push({ file: f, handle: m.handle, name: m.name, path: m.path, rel: m.rel, size: f.size, ext: m.ext });
+        } catch (ex) { /* 読めないファイルはスキップ */ }
+        if (i % 32 === 0 || i === total - 1) busy(pickText, { note, sub: fmtCount(i + 1) + " / " + fmtCount(total) + " 件", onCancel: cancelWalk });
+      }
+      if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true }; }
+    }
+    picking = false;
+    return { entries, cancelled: false };
+  }
+
+  function pickFolder(opts) {
+    const o = opts || {};
+    if (typeof window.showDirectoryPicker === "function") return pickFolderFsa(o);
+    return pickFolderInput(o);
   }
 
   // ---- badges -----------------------------------------------------------------------
@@ -214,6 +321,7 @@ RS.UI = (() => {
         el("span", { class: "rs-busy-text" }),
         el("span", { class: "rs-busy-sub" }),
         el("button", { class: "rs-busy-cancel", type: "button", text: "中止", attrs: { hidden: "", "aria-label": "読み込みを中止" } })),
+      el("div", { class: "rs-busy-note", attrs: { hidden: "" } }),
       el("div", { class: "rs-progress-bar rs-busy-bar" }, el("div", { class: "rs-progress-fill rs-busy-fill" })));
     busyEl.querySelector(".rs-busy-cancel").addEventListener("click", () => {
       const cb = busyCancelCb;
@@ -223,7 +331,7 @@ RS.UI = (() => {
     document.body.appendChild(busyEl);
     return busyEl;
   }
-  // text: 表示文言 (null/"" で非表示), opts: { ratio: 0..1 | null, sub: "n / N", onCancel: fn }
+  // text: 表示文言 (null/"" で非表示), opts: { ratio: 0..1 | null, sub: "n / N", note: "注記", onCancel: fn }
   // onCancel を渡すと「中止」ボタンを表示する (渡さない呼び出しでは非表示)
   function busy(text, opts) {
     if (text == null || text === "") { busyHide(); return; }
@@ -232,9 +340,13 @@ RS.UI = (() => {
     const tx = box.querySelector(".rs-busy-text"), sb = box.querySelector(".rs-busy-sub");
     const bar = box.querySelector(".rs-busy-bar"), fill = box.querySelector(".rs-busy-fill");
     const cancel = box.querySelector(".rs-busy-cancel");
+    const noteEl = box.querySelector(".rs-busy-note");
     const t = String(text), sub = o.sub == null ? "" : String(o.sub);
+    const nt = o.note == null ? "" : String(o.note);
     if (tx.textContent !== t) tx.textContent = t;
     if (sb.textContent !== sub) sb.textContent = sub;
+    if (noteEl.textContent !== nt) noteEl.textContent = nt;
+    if (noteEl.hidden !== !nt) noteEl.hidden = !nt;
     if (typeof o.onCancel === "function") {
       busyCancelCb = o.onCancel;
       if (cancel.hidden) cancel.hidden = false;
@@ -269,5 +381,5 @@ RS.UI = (() => {
     });
   }
 
-  return { toast, wireDrop, pickFiles, isPicking, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl, busy, busyHide, nextPaint };
+  return { toast, wireDrop, pickFiles, pickFolder, isPicking, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl, busy, busyHide, nextPaint };
 })();
