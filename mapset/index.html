@@ -29,14 +29,6 @@
 </header>
 
 <main class="rs-page" id="page">
-  <div class="rs-head" id="pageHead">
-    <div class="rs-head-main">
-      <div class="rs-eyebrow">MAPSET</div>
-      <h1>MapSet ビューア</h1>
-      <p class="rs-lead"><code class="rs-code">Data\Mapset</code> と <code class="rs-code">Data\Mapset2</code> の素材（タイル <code class="rs-code">.mpr</code>・固定オブジェクト <code class="rs-code">.rso</code>・自由オブジェクト <code class="rs-code">.rfo</code>・建物 <code class="rs-code">.rbd</code>）を閲覧します。Data フォルダーごと読み込むと、下位フォルダーをチップで切り替えられます。</p>
-    </div>
-  </div>
-
   <section id="dropSection">
     <div class="rs-dropzone" id="dropzone">
       <div class="rs-drop-icon" aria-hidden="true">
@@ -72,7 +64,9 @@
 
     <div class="ms-folderbar">
       <span class="ms-bar-label">フォルダー</span>
+      <button class="rs-btn is-sm ms-folder-scroll" id="btnFolderPrev" type="button" aria-label="前のフォルダーへスクロール">◀</button>
       <div class="rs-chips ms-folder-chips" id="folderChips"></div>
+      <button class="rs-btn is-sm ms-folder-scroll" id="btnFolderNext" type="button" aria-label="次のフォルダーへスクロール">▶</button>
     </div>
 
     <div class="ms-layout">

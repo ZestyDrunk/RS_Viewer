@@ -1,12 +1,25 @@
 /* RS_Viewer — MapSet viewer */
+/* 描画部を上に出すため、MapSet ページは上部ヘッダ・説明を置かず集計とフォルダーバーを 1 行に詰める */
 .ms-folderbar {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 10px 12px; margin-bottom: 12px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 8px; margin-bottom: 8px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm);
 }
-.ms-bar-label { flex: none; padding-top: 7px; font-size: 12px; font-weight: 700; color: var(--ink-3); white-space: nowrap; }
-.ms-folderbar .rs-chips { flex: 1 1 auto; min-width: 0; gap: 5px; }
-.ms-folderbar .rs-chip { padding: 5px 10px; font-size: 12px; gap: 5px; }
+.ms-bar-label { flex: none; font-size: 11.5px; font-weight: 700; color: var(--ink-3); white-space: nowrap; }
+.ms-folder-scroll {
+  flex: none; width: 28px; min-height: 28px; padding: 0;
+  border-color: transparent; background: transparent; box-shadow: none; color: var(--ink-3);
+}
+.ms-folder-scroll:hover { background: var(--surface-2); border-color: var(--line); color: var(--ink); }
+.ms-folder-scroll:disabled { opacity: .35; }
+.ms-folderbar .rs-chips {
+  flex: 1 1 0; min-width: 0; display: flex; flex-wrap: nowrap; gap: 4px;
+  overflow-x: auto; overflow-y: hidden; padding: 2px 2px 4px; scrollbar-width: thin;
+}
+.ms-folderbar .rs-chips::-webkit-scrollbar { height: 6px; }
+.ms-folderbar .rs-chips::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+.ms-folderbar .rs-chip { flex: none; padding: 4px 9px; font-size: 11.5px; gap: 4px; white-space: nowrap; }
+.ms-folderbar .rs-chip-count { font-size: 10.5px; }
 
 .ms-layout { display: grid; grid-template-columns: 388px minmax(0, 1fr); gap: 16px; align-items: start; }
 
@@ -90,8 +103,8 @@
   .ms-grid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
 }
 @media (max-width: 600px) {
-  .ms-folderbar { flex-direction: column; gap: 4px; padding: 8px 10px; }
-  .ms-bar-label { padding-top: 0; }
+  .ms-folderbar { gap: 4px; padding: 4px 6px; }
+  .ms-bar-label { display: none; }
   .ms-side { padding: 8px 8px 4px; }
   .ms-main { padding: 10px 10px 12px; }
   .ms-info-row { grid-template-columns: 76px minmax(0, 1fr); }

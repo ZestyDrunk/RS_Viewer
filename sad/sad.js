@@ -52,7 +52,7 @@
   let stageCanvas, stageCtx, stageCheckerCanvas = null, dragState = null;
 
   function init() {
-    ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolders", "progressCard", "progressLabel", "progressSub", "progressFill",
+    ["dropSection", "dropzone", "btnPick", "btnPickFolders", "progressCard", "progressLabel", "progressSub", "progressFill",
      "folderQueuePanel", "folderQueueSub", "folderQueueList", "folderQueueHint", "btnQueueAdd", "btnQueueLoad", "btnQueueCancel",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "parseStatus", "parseLabel", "parseSub", "parseFill",
@@ -747,7 +747,7 @@
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
-    els.pageHead.hidden = false; els.formatChips.hidden = false;
+    els.formatChips.hidden = false;
     els.bodyFilter.hidden = true; els.jobSelect.replaceChildren(); els.jobSelect.dataset.sig = ""; els.bodyTagStats.textContent = "";
     clear(els.grid); clear(els.formatChips); clear(els.seriesChips); clear(els.summaryStats);
     els.resultInfo.replaceChildren();
@@ -1268,7 +1268,7 @@
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
 
-    els.pageHead.hidden = true; els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
+    els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
     const renderer = e.stageRenderer || (e.stageRenderer = new RS.Renderer.FrameRenderer(m));
     applyEntryPalette(e); // 新規作成した renderer にも外部 .plt パレットを反映
     const anm0 = m.animations[card.anmIndex];
@@ -1358,7 +1358,7 @@
     if (st && st.filmThumbs) st.filmThumbs.reset();
     state.stage = null; dragState = null; state.preferredDir = null;
     els.stageOverlay.hidden = true; els.stageEmpty.hidden = true;
-    els.stageSection.hidden = true; els.pageHead.hidden = false;
+    els.stageSection.hidden = true;
     if (state.entries.length) { renderCatalog(); window.scrollTo(0, state.savedScrollY || 0); }
     else { els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden"); }
   }

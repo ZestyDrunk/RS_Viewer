@@ -26,7 +26,7 @@
 
   function init() {
     ["dropSection", "dropzone", "btnPick", "btnPickFolder", "catalogSection", "summaryStats",
-     "btnAdd", "btnAddFolder", "btnClear", "folderChips", "searchInput", "typeChips", "pageSizeSelect",
+     "btnAdd", "btnAddFolder", "btnClear", "folderChips", "btnFolderPrev", "btnFolderNext", "searchInput", "typeChips", "pageSizeSelect",
      "resultInfo", "pagerTop", "thumbGrid", "emptyMsg", "pager",
      "previewBadges", "previewName", "previewSub", "btnPrevItem", "btnNextItem", "itemPos",
      "previewWrap", "previewCanvas", "previewMsg", "btnZoomOut", "btnZoomIn", "btnZoomFit", "btnZoomOne",
@@ -44,6 +44,14 @@
     els.btnAdd.addEventListener("click", pickFiles);
     els.btnAddFolder.addEventListener("click", pickFolder);
     els.btnClear.addEventListener("click", clearAll);
+    els.btnFolderPrev.addEventListener("click", () => scrollFolderChips(-1));
+    els.btnFolderNext.addEventListener("click", () => scrollFolderChips(1));
+    els.folderChips.addEventListener("scroll", syncFolderChipsScroll, { passive: true });
+    window.addEventListener("resize", debounce(() => {
+      const active = els.folderChips.querySelector(".rs-chip.is-active");
+      if (active) ensureFolderChipVisible(active);
+      syncFolderChipsScroll();
+    }, 120));
     els.searchInput.addEventListener("input", debounce(() => {
       state.query = els.searchInput.value;
       state.page = 1;
@@ -182,6 +190,36 @@
       b.addEventListener("click", () => { if (g.key !== state.activeGroupKey) selectGroup(g.key, { resetTools: true }); });
       els.folderChips.appendChild(b);
     }
+    const active = els.folderChips.querySelector(".rs-chip.is-active");
+    if (active) ensureFolderChipVisible(active);
+    syncFolderChipsScroll();
+  }
+
+  // 選択中のフォルダーチップが横スクロール領域の外なら見える位置へ寄せる
+  function ensureFolderChipVisible(btn) {
+    const strip = els.folderChips, sr = strip.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    if (!sr.width || !br.width) return;
+    const pad = 8;
+    if (br.left < sr.left + pad) strip.scrollLeft -= (sr.left + pad - br.left);
+    else if (br.right > sr.right - pad) strip.scrollLeft += (br.right - (sr.right - pad));
+  }
+  // 横スクロールが必要なときだけ ◀ ▶ を表示し、端で disabled にする
+  function syncFolderChipsScroll() {
+    const strip = els.folderChips;
+    const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const overflow = max > 1;
+    if (els.btnFolderPrev.hidden !== !overflow) els.btnFolderPrev.hidden = !overflow;
+    if (els.btnFolderNext.hidden !== !overflow) els.btnFolderNext.hidden = !overflow;
+    if (!overflow) return;
+    const atStart = strip.scrollLeft <= 1, atEnd = strip.scrollLeft >= max - 1;
+    if (els.btnFolderPrev.disabled !== atStart) els.btnFolderPrev.disabled = atStart;
+    if (els.btnFolderNext.disabled !== atEnd) els.btnFolderNext.disabled = atEnd;
+  }
+  function scrollFolderChips(delta) {
+    const strip = els.folderChips;
+    const step = Math.max(160, Math.round(strip.clientWidth * 0.8));
+    try { strip.scrollBy({ left: delta * step, behavior: "smooth" }); }
+    catch (e) { strip.scrollLeft += delta * step; }
   }
 
   async function addEntries(rawEntries) {

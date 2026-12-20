@@ -31,7 +31,7 @@
   const els = {};
 
   function init() {
-    ["pageHead", "dropSection", "dropzone", "btnPickAsset", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
+    ["dropSection", "dropzone", "btnPickAsset", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAddAsset", "btnAddFolder", "btnClear", "searchInput", "categoryChips",
      "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageTitle", "stageSub", "assetStageWrap", "assetCanvas", "assetMsg",
@@ -168,7 +168,6 @@
     state.texSmall.clear(); state.texFull.clear(); state.texPending.clear();
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
-    els.pageHead.hidden = false;
     clear(els.grid); clear(els.categoryChips);
     RS.UI.toast("一覧をクリアしました");
   }
@@ -473,7 +472,7 @@
     stopStagePlayback();
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
-    els.pageHead.hidden = true; els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
+    els.dropSection.hidden = true; els.catalogSection.hidden = true; els.stageSection.hidden = false;
     window.scrollTo(0, 0);
 
     const st = {
@@ -539,7 +538,7 @@
     state.stage = null;
     setStageMsg(null, false);
     if (state.vp) state.vp.setContent(null);
-    els.stageSection.hidden = true; els.pageHead.hidden = false;
+    els.stageSection.hidden = true;
     if (state.files.size) renderCatalog(); else { els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden"); }
     window.scrollTo(0, state.savedScrollY || 0);
   }
