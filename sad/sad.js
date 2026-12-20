@@ -55,6 +55,7 @@
      "resultInfo", "grid", "emptyMsg", "pager",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
+     "anmNavRow", "btnAnmPrev", "btnAnmNext", "anmNavStrip",
      "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "btnPrevDir", "dirPos", "btnNextDir", "dirPills",
      "layerToggles", "speedGroup", "speedSeg", "btnSpeed1", "btnSpeedHalf", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
      "btnClearAttach"].forEach(id => { els[id] = $(id); });
@@ -96,6 +97,16 @@
     try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* file:// 等で履歴が使えない場合は無視 */ }
     els.btnPrevItem.addEventListener("click", () => stepItem(-1));
     els.btnNextItem.addEventListener("click", () => stepItem(1));
+    // ANM 項目行: ボタンクリックで直接移動、◀ ▶ で横スクロール
+    els.btnAnmPrev.addEventListener("click", () => scrollAnmNav(-1));
+    els.btnAnmNext.addEventListener("click", () => scrollAnmNav(1));
+    els.anmNavStrip.addEventListener("scroll", () => syncAnmNavScroll(), { passive: true });
+    els.anmNavStrip.addEventListener("click", ev => {
+      const b = ev.target && ev.target.closest ? ev.target.closest(".rs-anm-btn") : null;
+      if (!b || !els.anmNavStrip.contains(b)) return;
+      onAnmNavClick(parseInt(b.dataset.vi, 10));
+    });
+    window.addEventListener("resize", () => { if (state.stage) syncAnmNavScroll(); });
     els.btnPlay.addEventListener("click", togglePlay);
     els.btnPrevFrame.addEventListener("click", () => stepFrame(-1));
     els.btnNextFrame.addEventListener("click", () => stepFrame(1));
@@ -1136,6 +1147,7 @@
     els.bgSelect.value = state.view.bg;
     window.scrollTo(0, 0);
 
+    buildAnmNav(st);
     updateStageHeader(st);
     buildToggles(st);
     buildDirPills(st);
@@ -1222,6 +1234,97 @@
     const vi = valid.indexOf(st.card);
     els.btnPrevItem.disabled = vi <= 0;
     els.btnNextItem.disabled = vi < 0 || vi >= valid.length - 1;
+    syncAnmNav(st, valid, vi);
+  }
+
+  // ---- ANM 項目ナビ (操作枠の専用行): そのファイルの ANM をボタンで直接選ぶ ----------------------
+  // 対象は 前の項目/次の項目 と同じ並び (validCards = ANM 一覧の内容。空 ANM は既定で除外、検索絞り込みは反映)。
+  // 同じ並びのまま項目を移動したときはボタンを作り直さず、横スクロール位置も保つ。
+  function buildAnmNav(st) {
+    const row = els.anmNavRow, strip = els.anmNavStrip, valid = validCards();
+    if (valid.length <= 1) {
+      row.hidden = true;
+      clear(strip);
+      delete strip.dataset.sig;
+      return;
+    }
+    row.hidden = false;
+    const sig = valid.map(c => c.entry.id + ":" + c.anmIndex).join(",");
+    if (strip.dataset.sig === sig && strip.childElementCount === valid.length) return;
+    clear(strip);
+    const m = st.model;
+    const frag = document.createDocumentFragment();
+    for (let vi = 0; vi < valid.length; vi++) {
+      const idx = valid[vi].anmIndex;
+      const anm = m.animations[idx];
+      const info = anmNameInfo(m, idx);
+      const primary = info.ja || info.nm || ("ANM " + idx);
+      const empty = !(anm && anm.frameCount > 0);
+      const b = el("button", { class: "rs-anm-btn" + (empty ? " is-empty" : ""), type: "button", attrs: { "aria-pressed": "false" } },
+        el("span", { class: "rs-anm-btn-idx", text: "#" + pad(idx, 2) }),
+        el("span", { class: "rs-anm-btn-name", text: primary }));
+      b.dataset.vi = String(vi);
+      b.title = "#" + pad(idx, 2) + " " + (anmDisplayName(m, idx) || "(ANM 名なし)") + " — " + (anm ? anm.frameCount : 0) + "F / " + (anm ? anm.directCount : 1) + "方向" + (empty ? "（空）" : "");
+      frag.appendChild(b);
+    }
+    strip.appendChild(frag);
+    strip.dataset.sig = sig;
+    strip.scrollLeft = 0;
+  }
+  function syncAnmNav(st, valid, vi) {
+    const row = els.anmNavRow;
+    if (row.hidden) return;
+    const strip = els.anmNavStrip;
+    const list = valid || validCards();
+    const at = vi == null ? list.indexOf(st.card) : vi;
+    const btns = strip.children;
+    for (let i = 0; i < btns.length; i++) {
+      const b = btns[i], on = i === at;
+      if (b.classList.contains("is-active") !== on) b.classList.toggle("is-active", on);
+      const pressed = on ? "true" : "false";
+      if (b.getAttribute("aria-pressed") !== pressed) b.setAttribute("aria-pressed", pressed);
+      if (on) { if (b.getAttribute("aria-current") !== "true") b.setAttribute("aria-current", "true"); }
+      else if (b.hasAttribute("aria-current")) b.removeAttribute("aria-current");
+    }
+    if (at >= 0 && at < btns.length) ensureAnmBtnVisible(strip, btns[at]);
+    syncAnmNavScroll();
+  }
+  // 選択中の ANM ボタンが横スクロール領域の外なら見える位置へ寄せる
+  function ensureAnmBtnVisible(strip, btn) {
+    const sr = strip.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    if (!sr.width || !br.width) return;
+    const pad = 8;
+    if (br.left < sr.left + pad) strip.scrollLeft -= (sr.left + pad - br.left);
+    else if (br.right > sr.right - pad) strip.scrollLeft += (br.right - (sr.right - pad));
+  }
+  // 横スクロールが必要なときだけ ◀ ▶ を表示し、端で disabled にする
+  function syncAnmNavScroll() {
+    const strip = els.anmNavStrip, row = els.anmNavRow;
+    if (row.hidden) return;
+    const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const overflow = max > 1;
+    if (els.btnAnmPrev.hidden !== !overflow) els.btnAnmPrev.hidden = !overflow;
+    if (els.btnAnmNext.hidden !== !overflow) els.btnAnmNext.hidden = !overflow;
+    if (!overflow) return;
+    const atStart = strip.scrollLeft <= 1, atEnd = strip.scrollLeft >= max - 1;
+    if (els.btnAnmPrev.disabled !== atStart) els.btnAnmPrev.disabled = atStart;
+    if (els.btnAnmNext.disabled !== atEnd) els.btnAnmNext.disabled = atEnd;
+  }
+  function scrollAnmNav(delta) {
+    const strip = els.anmNavStrip;
+    if (els.anmNavRow.hidden) return;
+    const step = Math.max(160, Math.round(strip.clientWidth * 0.8));
+    try { strip.scrollBy({ left: delta * step, behavior: "smooth" }); }
+    catch (e) { strip.scrollLeft += delta * step; }
+  }
+  function onAnmNavClick(vi) {
+    const st = state.stage; if (!st) return;
+    const target = validCards()[vi];
+    if (!target || target === st.card) return;
+    const pos = state.filtered.indexOf(target);
+    if (pos < 0) return;
+    // 向きと再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を移動先へ引き継ぐ
+    openStage(pos, { keepState: { dir: st.dir, play: !!(st.playing || st.autoPlay) } });
   }
 
   function stepPlayableCount(st) { const a = currentAnm(st); return a ? a.frameCount : 0; }

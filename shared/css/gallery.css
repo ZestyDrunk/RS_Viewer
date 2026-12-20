@@ -163,6 +163,29 @@
 .rs-ctrl-tail { margin-left: auto; display: inline-flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
 .rs-ctrl-tail .rs-select { height: 34px; padding: 4px 26px 4px 9px; font-size: 12.5px; }
 .rs-ctrl-select { width: auto; min-width: 150px; max-width: 220px; }
+/* ANM 項目ナビ (ステージ操作枠の専用行) */
+.rs-anm-nav { flex-wrap: nowrap; gap: 6px; }
+.rs-anm-nav .rs-ctrl-label { margin-right: 0; flex: none; }
+.rs-anm-strip {
+  flex: 1 1 0; min-width: 0; display: flex; flex-wrap: nowrap; gap: 6px;
+  overflow-x: auto; overflow-y: hidden; padding: 2px 2px 4px; scrollbar-width: thin;
+}
+.rs-anm-strip::-webkit-scrollbar { height: 6px; }
+.rs-anm-strip::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+.rs-anm-btn {
+  flex: none; max-width: 220px; height: 30px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  font-family: inherit; font-size: 12px; font-weight: 700; white-space: nowrap;
+  transition: border-color .12s, background .12s, color .12s;
+}
+.rs-anm-btn:hover { border-color: var(--line-strong); color: var(--ink); background: #fffdfb; }
+.rs-anm-btn.is-active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.rs-anm-btn.is-empty .rs-anm-btn-name { opacity: .6; }
+.rs-anm-btn.is-active.is-empty .rs-anm-btn-name { opacity: .85; }
+.rs-anm-btn-idx { flex: none; font-variant-numeric: tabular-nums; opacity: .72; font-size: 11px; }
+.rs-anm-btn-name { overflow: hidden; text-overflow: ellipsis; }
+.rs-anm-scroll { flex: none; }
 .rs-dir-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .rs-dir-pill {
   min-width: 32px; height: 30px; padding: 0 8px; border-radius: 8px;
