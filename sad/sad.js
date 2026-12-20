@@ -41,7 +41,7 @@
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
     catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
     parseRun: null, chipSig: "", fileShown: null,
-    stage: null, savedScrollY: 0
+    stage: null, savedScrollY: 0, preferredDir: null // ユーザーが選んだ向き (方向数が少ない ANM でも保持して次へ復元)
   };
   let parseSeq = 0;
   let pickToken = null; // フォルダー選別中〜解析開始前の「中止」用トークン
@@ -730,7 +730,7 @@
     els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
     stopPlaybackInternal();
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
-    state.stage = null;
+    state.stage = null; state.preferredDir = null;
     state.thumbs.reset();
     state.store.releaseAll();
     state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
@@ -1270,12 +1270,16 @@
     applyEntryPalette(e); // 新規作成した renderer にも外部 .plt パレットを反映
     const anm0 = m.animations[card.anmIndex];
     const dc0 = Math.max(1, (anm0 && anm0.directCount) || 1);
-    let dir0 = anm0 ? frontDirection(anm0) : 0; // 初期方向は正面 (8方向なら 4 = S)
     const keep = (opts && opts.keepState) || null;
+    if (!hadStage) state.preferredDir = null; // 一覧から開き直したら向きをリセット
+    let dir0 = anm0 ? frontDirection(anm0) : 0; // 初期方向は正面 (8方向なら 4 = S)
     if (keep && keep.dir != null) {
-      // 前/次項目へ移動しても向きを維持する (方向数が減る場合は範囲内に丸める)
-      dir0 = dc0 > 1 ? Math.min(Math.max(0, keep.dir | 0), dc0 - 1) : 0;
+      // 前/次項目へ移動しても、ユーザーが選んだ向き (preferredDir) を維持する。
+      // 方向数が少ない ANM では表示だけ範囲内に丸め、次の ANM で元の向きに戻す。
+      const raw = state.preferredDir != null ? state.preferredDir : (keep.dir | 0);
+      dir0 = dc0 > 1 ? Math.min(Math.max(0, raw), dc0 - 1) : 0;
     }
+    if (dc0 > 1 && state.preferredDir == null) state.preferredDir = dir0;
     const startFrame = m.info.imageMode === "raw" ? 0 : firstVisibleFrame(m, renderer, card.anmIndex, dir0);
     const st = {
       card, cardPos: filteredPos, entry: e, model: m, anmIndex: card.anmIndex, dir: dir0, frame: startFrame,
@@ -1354,7 +1358,7 @@
     stopPlaybackInternal();
     const st = state.stage;
     if (st && st.filmThumbs) st.filmThumbs.reset();
-    state.stage = null; dragState = null;
+    state.stage = null; dragState = null; state.preferredDir = null;
     els.stageOverlay.hidden = true; els.stageEmpty.hidden = true;
     els.stageSection.hidden = true; els.pageHead.hidden = false;
     if (state.entries.length) { renderCatalog(); window.scrollTo(0, state.savedScrollY || 0); }
@@ -1368,8 +1372,8 @@
     if (i < 0) return;
     const next = valid[i + delta];
     if (!next) return;
-    // 向きと再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を次の項目へ引き継ぐ
-    openStage(state.filtered.indexOf(next), { keepState: { dir: st.dir, play: !!(st.playing || st.autoPlay) } });
+    // 向き (ユーザーが選んだ preferredDir) と再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を次の項目へ引き継ぐ
+    openStage(state.filtered.indexOf(next), { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay) } });
   }
 
   function updateStageHeader(st) {
@@ -1473,8 +1477,8 @@
     if (!target || target === st.card) return;
     const pos = state.filtered.indexOf(target);
     if (pos < 0) return;
-    // 向きと再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を移動先へ引き継ぐ
-    openStage(pos, { keepState: { dir: st.dir, play: !!(st.playing || st.autoPlay) } });
+    // 向き (ユーザーが選んだ preferredDir) と再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を移動先へ引き継ぐ
+    openStage(pos, { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay) } });
   }
 
   function stepPlayableCount(st) { const a = currentAnm(st); return a ? a.frameCount : 0; }
@@ -1539,7 +1543,7 @@
       b.addEventListener("click", () => {
         const st = state.stage; if (!st || currentAnm(st) !== a) return;
         if (st.dir === d) return;
-        st.dir = d; st.frame = 0;
+        st.dir = d; state.preferredDir = d; st.frame = 0;
         syncDirUI(st);
         applyStageChange(st, { fit: false, rebuildFilm: true });
       });
@@ -2066,6 +2070,7 @@
     const a = currentAnm(st); if (!a || a.directCount <= 1) return;
     const dc = a.directCount;
     st.dir = ((st.dir + delta) % dc + dc) % dc;
+    state.preferredDir = st.dir;
     st.frame = 0;
     await applyStageChange(st, { fit: false, rebuildFilm: true });
   }
