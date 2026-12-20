@@ -30,7 +30,7 @@ RS.SadScene = (() => {
   //   各パーツは自身の back フレームビットで背面/前面を行き来する (wingBehind は常に背面)。
   const ATTACH_ROLE_LABELS = {
     weapon: "武器", shield: "盾", wing: "翼", wingFx: "翼FX",
-    bodyFx: "体型FX", weaponFx: "武器FX", shieldFx: "盾FX", swing: "スイング", front: "前面FX", manual: "追加SAD"
+    bodyFx: "体型FX", weaponFx: "武器FX", shieldFx: "盾FX", swing: "攻撃エフェクト", front: "前面FX", manual: "追加SAD"
   };
   const ATTACH_BACK_ORDER = ["shield", "weapon", "wing", "shieldFx", "weaponFx", "wingFx", "manual"];
   const ATTACH_FRONT_ORDER = ["bodyFx", "shield", "weapon", "wing", "shieldFx", "weaponFx", "wingFx", "swing", "front", "manual"];

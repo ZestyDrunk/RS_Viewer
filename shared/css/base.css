@@ -95,15 +95,10 @@ canvas { display: block; }
 }
 .rs-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); flex: none; }
 .rs-logo {
-  width: 34px; height: 34px; border-radius: 10px; flex: none;
-  background: linear-gradient(145deg, #e0563c 0%, #c8442d 52%, #9c2f1c 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 3px 8px rgba(163, 51, 32, .28);
-  display: grid; place-items: center;
-}
-.rs-logo::before {
-  content: ""; width: 13px; height: 13px; background: #fff5ef;
-  transform: rotate(45deg); border-radius: 3px;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, .22);
+  width: 36px; height: 36px; border-radius: 8px; flex: none;
+  background: url("../img/rs-logo.png") center / cover no-repeat;
+  box-shadow: 0 0 0 1px rgba(48, 38, 22, .10), 0 2px 6px rgba(48, 38, 22, .22);
+  image-rendering: pixelated;
 }
 .rs-brand-text { display: flex; flex-direction: column; line-height: 1.15; }
 .rs-brand-name { font-weight: 800; font-size: 17px; letter-spacing: .03em; }
