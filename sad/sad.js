@@ -51,7 +51,7 @@
   let stageCanvas, stageCtx, stageCheckerCanvas = null, dragState = null;
 
   function init() {
-    ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolder", "btnPickFolders", "progressCard", "progressLabel", "progressSub", "progressFill",
+    ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolders", "progressCard", "progressLabel", "progressSub", "progressFill",
      "folderQueuePanel", "folderQueueSub", "folderQueueList", "folderQueueHint", "btnQueueAdd", "btnQueueLoad", "btnQueueCancel",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "parseStatus", "parseLabel", "parseSub", "parseFill",
@@ -67,7 +67,6 @@
     state.thumbs = new RS.Thumbs();
 
     els.btnPick.addEventListener("click", () => pick(false));
-    els.btnPickFolder.addEventListener("click", () => pick(true));
     els.btnPickFolders.addEventListener("click", () => startMultiFolderPick());
     els.btnQueueAdd.addEventListener("click", () => addFolderToQueue());
     els.btnQueueLoad.addEventListener("click", () => loadFolderQueue());
@@ -196,9 +195,11 @@
       });
       return;
     }
+    // 一覧バーの「フォルダーを追加」: 1 フォルダーを即追加する。複数フォルダ読み込みと同じく
+    // フォルダー名をパス先頭に付ける (同じフォルダーの再追加を重複として弾けるようにするため)。
     // Chrome/Edge は showDirectoryPicker (ダイアログで「開く」を押した瞬間に表示・非同期走査)、
     // 非対応環境は input (webkitdirectory) にフォールバックする。
-    RS.UI.pickFolder({ id: "rs_sad_folder", exts: ["sad", "sad1", "sad2", "plt", "dat"], lazySize: true }).then(res => {
+    RS.UI.pickFolder({ id: "rs_sad_folder", exts: ["sad", "sad1", "sad2", "plt", "dat"], lazySize: true, prefixName: true }).then(res => {
       if (res.cancelled) return;
       loadEntries(res.entries, true);
     });

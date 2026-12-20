@@ -31,7 +31,7 @@
     <div class="rs-head-main">
       <div class="rs-eyebrow">SD</div>
       <h1>SD スプライトバンクビューア</h1>
-      <p class="rs-lead">Interface や event 配下の .sd スプライトバンク（旧540系）を、全スプライトのグリッド一覧で表示します。16bpp alpha 層・影・輪郭マスクにも対応し、カードをクリックすると拡大ビューアが開きます。</p>
+      <p class="rs-lead">Data 配下の .sd スプライトバンク（旧540系）を、全スプライトのグリッド一覧で表示します。16bpp alpha 層・影・輪郭マスクにも対応し、カードをクリックすると拡大ビューアが開きます。</p>
     </div>
   </div>
 
@@ -45,6 +45,11 @@
       <div class="rs-drop-actions">
         <button class="rs-btn is-primary is-lg" id="btnPick" type="button">SD ファイルを開く</button>
         <button class="rs-btn is-lg" id="btnPickFolder" type="button">フォルダーを開く</button>
+      </div>
+      <div class="rs-drop-example" id="dropExample">
+        <div class="rs-drop-example-title">データの場所</div>
+        <div class="rs-drop-example-line"><code class="rs-code">Data\Interface</code>（多くは <code class="rs-code">Data\Interface\game</code>）、<code class="rs-code">Data\Misc</code>、<code class="rs-code">Data\event</code></div>
+        <div class="rs-drop-example-small">※ パスは一例です。サーバーやデータ環境によっては異なる場合があります。</div>
       </div>
       <div class="rs-drop-hints"><span>対象: .sd</span><span>・</span><span>8/16bpp RLE</span><span>・</span><span>16bpp alpha 層 / shadow / outline (absent block 救済あり)</span></div>
     </div>

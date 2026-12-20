@@ -41,11 +41,21 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l4 3-4 3M13 15h4"/></svg>
       </div>
       <div class="rs-drop-title">SAD ファイルをドロップ</div>
-      <div class="rs-drop-desc">.sad / .sad1 / .sad2（と外部パレット .plt）をまとめて、または Data フォルダーごとドロップできます。形式は中身の先頭ヘッダで自動判定します。複数のフォルダーは「複数フォルダを読み込む」でまとめて追加できます。</div>
+      <div class="rs-drop-desc">.sad / .sad1 / .sad2（と外部パレット .plt）をまとめて、またはフォルダーごとドロップできます。<br>形式は中身の先頭ヘッダで自動判定します。複数のフォルダーは「複数フォルダを読み込む」でまとめて追加できます。</div>
       <div class="rs-drop-actions">
         <button class="rs-btn is-primary is-lg" id="btnPick" type="button">SAD ファイルを開く</button>
-        <button class="rs-btn is-lg" id="btnPickFolder" type="button">フォルダーを開く</button>
         <button class="rs-btn is-lg" id="btnPickFolders" type="button">複数フォルダを読み込む</button>
+      </div>
+      <div class="rs-drop-example" id="dropExample">
+        <div class="rs-drop-example-title">例: 装備・羽類などを見たい場合</div>
+        <div class="rs-drop-example-list">
+          <div><span class="rs-drop-example-k">衣装本体</span><code class="rs-code">Data\cosbody</code></div>
+          <div><span class="rs-drop-example-k">装備・羽・攻撃エフェクト</span><code class="rs-code">Data\cosequipment</code></div>
+          <div><span class="rs-drop-example-k">基本翼の一部（Fallen Angel など）</span><code class="rs-code">Data\Equipment</code></div>
+        </div>
+        <div class="rs-drop-example-note"><code class="rs-code">Data\cosbody</code> の衣装で装備・羽類などを見たい場合は、別途 <code class="rs-code">Data\cosequipment</code> の読み込みが必要です。</div>
+        <div class="rs-drop-example-note">一部の衣装（Fallen Angel の基本翼）は <code class="rs-code">Data\Equipment</code> のパーツを使います。</div>
+        <div class="rs-drop-example-small">※ パスは一例です。サーバーやデータ環境によっては異なる場合があります。</div>
       </div>
       <div class="rs-drop-hints">
         <span>旧540（平文）</span><span>・</span><span>!C4（鍵候補＋フォールバック探索）</span><span>・</span><span>ENC_V1（RS_SAD_ENC_V1・XTEA-CTR）</span><span>・</span><span>外部パレット .plt（同名 SAD に自動適用・バンク切替可）</span><span>・</span><span>308Table.dat / 326Table.dat で復号テーブル上書き可</span>
