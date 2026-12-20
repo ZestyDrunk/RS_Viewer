@@ -219,6 +219,21 @@ canvas { display: block; }
 .rs-toggle.is-accent[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-dark); }
 .rs-toggle.is-accent[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
 
+/* segmented buttons (e.g. 明るさ: 標準 / ×2 / ×4) */
+.rs-seg {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  border-radius: 10px; background: var(--surface-3); border: 1px solid var(--line);
+}
+.rs-seg-btn {
+  padding: 4px 11px; min-height: 30px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 700;
+  cursor: pointer; white-space: nowrap; transition: background .12s, color .12s, border-color .12s;
+}
+.rs-seg-btn:hover { color: var(--ink); background: rgba(36, 40, 47, .05); }
+.rs-seg-btn.is-active, .rs-seg-btn[aria-pressed="true"] {
+  background: var(--surface); color: var(--accent-dark); border-color: var(--accent-line); box-shadow: var(--shadow-sm);
+}
+
 /* ---- inputs ----------------------------------------------------------------------- */
 .rs-input, .rs-select {
   height: 38px; padding: 6px 12px; border-radius: 10px;

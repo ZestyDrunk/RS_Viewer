@@ -31,7 +31,7 @@
     <div class="rs-head-main">
       <div class="rs-eyebrow">Images</div>
       <h1>汎用画像ビューア</h1>
-      <p class="rs-lead">TGA（16/24/32bpp・RLE 対応）をはじめ、PNG / JPEG / GIF / BMP / WebP をコンタクトシートで一覧表示します。形式は拡張子ではなく中身の先頭バイトで判定します。</p>
+      <p class="rs-lead">TGA（16/24/32bpp・RLE 対応）をはじめ、PNG / JPEG / GIF / BMP / WebP をコンタクトシートで一覧表示します。形式は拡張子ではなく中身の先頭バイトで判定します。暗いマップ画像などは一覧右上の「明るさ」（標準 / ×2 / ×4）で表示だけ明るくできます（画像ファイルは変更しません）。</p>
     </div>
   </div>
 
@@ -68,6 +68,14 @@
         <input class="rs-input" id="searchInput" type="search" placeholder="ファイル名・形式で絞り込み（スペース区切りで AND）" autocomplete="off">
       </label>
       <div class="rs-chips" id="formatChips"></div>
+      <div class="rs-filter-tail">
+        <span class="rs-ctrl-label" title="表示だけの明るさ補正です（画像ファイルは変更しません）">明るさ</span>
+        <div class="rs-seg" id="brightnessGroup" role="group" aria-label="表示の明るさ（閲覧用）">
+          <button class="rs-seg-btn is-active" type="button" data-bright="1" aria-pressed="true" title="補正なし">標準</button>
+          <button class="rs-seg-btn" type="button" data-bright="2" aria-pressed="false" title="明るさ ×2">×2</button>
+          <button class="rs-seg-btn" type="button" data-bright="4" aria-pressed="false" title="明るさ ×4">×4</button>
+        </div>
+      </div>
     </div>
     <div class="rs-result-info" id="resultInfo"></div>
     <div class="rs-grid" id="grid"></div>

@@ -53,7 +53,39 @@ RS.Pixels = (() => {
     ctx.restore();
   }
 
+  // 表示用の明るさ補正 (閲覧用・元データは変更しない): RGB を factor 倍して 0..255 にクランプ。
+  function brightenCanvas(source, factor) {
+    const w = Math.max(1, source.width || 0), h = Math.max(1, source.height || 0);
+    const c = createCanvas(w, h);
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(source, 0, 0);
+    if (factor && factor !== 1) {
+      try {
+        const img = g.getImageData(0, 0, w, h), d = img.data;
+        const lut = new Uint8ClampedArray(256);
+        for (let i = 0; i < 256; i++) lut[i] = Math.round(i * factor);
+        for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+        g.putImageData(img, 0, 0);
+      } catch (e) { /* ignore */ }
+    }
+    return c;
+  }
+
+  let filterSupport = null;
+  function ctxFilterSupported(ctx) {
+    if (filterSupport === null) {
+      try {
+        const prev = ctx.filter;
+        ctx.filter = "brightness(2)";
+        filterSupport = ctx.filter === "brightness(2)";
+        ctx.filter = prev || "none";
+      } catch (e) { filterSupport = false; }
+    }
+    return filterSupport;
+  }
+
   // Draw source canvas/image into a fixed thumb box (fit, centered, pixelated when enlarging).
+  // opts.brightness: 1 (標準) / 2 / 4 ... 表示用の明るさ補正。
   function drawFit(ctx, source, boxW, boxH, opts) {
     const o = opts || {};
     const pad = o.padding == null ? 10 : o.padding;
@@ -65,8 +97,13 @@ RS.Pixels = (() => {
     if (!(scale > 0)) return 0;
     const dw = sw * scale, dh = sh * scale;
     const dx = (boxW - dw) / 2, dy = (boxH - dh) / 2;
+    const brightness = o.brightness && o.brightness > 0 ? o.brightness : 1;
     ctx.save();
     ctx.imageSmoothingEnabled = scale < 1;
+    if (brightness !== 1) {
+      if (ctxFilterSupported(ctx)) ctx.filter = "brightness(" + brightness + ")";
+      else source = brightenCanvas(source, brightness);
+    }
     ctx.drawImage(source, dx, dy, dw, dh);
     ctx.restore();
     return scale;
@@ -86,5 +123,5 @@ RS.Pixels = (() => {
     for (let i = 0; i < lines.length; i++) g.fillText(lines[i], canvas.width / 2, y0 + i * lh);
   }
 
-  return { R5, G5, B5, rgba32, rgb32, rgb555, palette32, createCanvas, canvasFromImage, makeChecker, drawFit, drawText };
+  return { R5, G5, B5, rgba32, rgb32, rgb555, palette32, createCanvas, canvasFromImage, makeChecker, drawFit, drawText, brightenCanvas };
 })();

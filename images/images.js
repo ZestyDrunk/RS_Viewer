@@ -7,14 +7,15 @@
 
   const state = {
     entries: [], filtered: [], query: "", filter: "all", page: 1, pageSize: 60,
-    thumbs: null, busy: false, viewer: null, nextId: 1
+    thumbs: null, busy: false, viewer: null, nextId: 1,
+    brightness: 1, viewerApplyBrightness: null // 表示用の明るさ補正 (1 / 2 / 4)
   };
   const els = {};
 
   function init() {
     ["dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnClear", "searchInput", "formatChips",
-     "resultInfo", "grid", "emptyMsg", "pager"].forEach(id => { els[id] = $(id); });
+     "brightnessGroup", "resultInfo", "grid", "emptyMsg", "pager"].forEach(id => { els[id] = $(id); });
     state.thumbs = new RS.Thumbs();
 
     els.btnPick.addEventListener("click", () => pick(false));
@@ -23,6 +24,9 @@
     els.btnAddFolder.addEventListener("click", () => pick(true));
     els.btnClear.addEventListener("click", clearAll);
     els.searchInput.addEventListener("input", debounce(() => { state.query = els.searchInput.value; state.page = 1; renderCatalog(true); }, 140));
+    els.brightnessGroup.querySelectorAll("button[data-bright]").forEach(btn => {
+      btn.addEventListener("click", () => setBrightness(parseFloat(btn.dataset.bright) || 1));
+    });
     RS.UI.wireDrop(els.dropzone, dt => handleDrop(dt));
 
     RS.Handoff.purgeOld();
@@ -136,6 +140,24 @@
     );
   }
 
+  // 表示用の明るさ補正 (標準 / ×2 / ×4)。一覧のサムネイルと拡大モーダルに同じ設定を適用する。
+  function setBrightness(b) {
+    if (b !== 2 && b !== 4) b = 1;
+    if (state.brightness === b) { syncBrightnessUI(); return; }
+    state.brightness = b;
+    syncBrightnessUI();
+    if (state.filtered.length) renderCatalog();
+    if (state.viewerApplyBrightness) state.viewerApplyBrightness();
+  }
+
+  function syncBrightnessUI() {
+    document.querySelectorAll("button[data-bright]").forEach(btn => {
+      const on = parseFloat(btn.dataset.bright) === state.brightness;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
   function applyFilter() {
     const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     state.filtered = state.entries.filter(e => {
@@ -163,7 +185,7 @@
     els.emptyMsg.classList.toggle("rs-hidden", items.length > 0);
     els.resultInfo.replaceChildren(
       el("span", { text: total ? fmtInt(total) + " 件中 " + fmtInt(start + 1) + "–" + fmtInt(Math.min(start + state.pageSize, total)) + " を表示" : "0 件" }),
-      el("span", { text: "画像をクリックすると拡大表示します" })
+      el("span", { text: (state.brightness === 1 ? "" : "明るさ ×" + state.brightness + "（表示のみ） ・ ") + "画像をクリックすると拡大表示します" })
     );
 
     const frag = document.createDocumentFragment();
@@ -200,7 +222,7 @@
           try {
             const res = await Images.decodeBlob(entry.ref.blob, entry.format);
             if (!cv.isConnected) return;
-            RS.Pixels.drawFit(cv.getContext("2d"), res.canvas, TW, TH, { padding: 10, maxScale: 6 });
+            RS.Pixels.drawFit(cv.getContext("2d"), res.canvas, TW, TH, { padding: 10, maxScale: 6, brightness: state.brightness });
             entry.dims = res.width + "×" + res.height;
             if (entry._dimsEl) entry._dimsEl.textContent = "· " + entry.dims;
           } catch (err) {
@@ -227,6 +249,8 @@
     let pos = list.indexOf(entry);
     if (pos < 0) { list.push(entry); pos = list.length - 1; }
     let closed = false, token = 0;
+    let baseRes = null;
+    const brightCache = new Map();
 
     const stageCanvas = el("canvas");
     const msg = el("div", { class: "rs-viewer-msg" });
@@ -236,8 +260,15 @@
     const btnIn = el("button", { class: "rs-btn is-sm", type: "button", text: "＋", attrs: { "aria-label": "拡大" } });
     const btnFit = el("button", { class: "rs-btn is-sm", type: "button", text: "全体表示" });
     const posLabel = el("span", { class: "rs-ctrl-value", text: (pos + 1) + " / " + list.length });
+    const brightSeg = el("div", { class: "rs-seg", attrs: { role: "group", "aria-label": "表示の明るさ（閲覧用）" } });
+    for (const b of [1, 2, 4]) {
+      const btn = el("button", { class: "rs-seg-btn", type: "button", text: b === 1 ? "標準" : "×" + b, dataset: { bright: String(b) } });
+      btn.addEventListener("click", () => setBrightness(b));
+      brightSeg.appendChild(btn);
+    }
     const bar = el("div", { class: "rs-viewer-bar" },
       el("div", { class: "rs-ctrl-group" }, el("span", { class: "rs-ctrl-label", text: "ズーム" }), btnOut, zoomLabel, btnIn, btnFit),
+      el("div", { class: "rs-ctrl-group" }, el("span", { class: "rs-ctrl-label", text: "明るさ" }), brightSeg),
       el("span", { class: "rs-ctrl-label", text: "画像" }), posLabel);
     const meta = el("div", { class: "rs-viewer-meta" });
     const wrap = el("div", {}, stage, bar, meta);
@@ -245,9 +276,24 @@
     const nextBtn = el("button", { class: "rs-btn is-sm", type: "button", text: "次の画像 ▶" });
     const footCount = el("span", { class: "rs-ctrl-value", text: (pos + 1) + " / " + list.length });
 
+    function sourceForBrightness() {
+      if (!baseRes) return null;
+      if (state.brightness === 1) return baseRes.canvas;
+      if (!brightCache.has(state.brightness)) brightCache.set(state.brightness, RS.Pixels.brightenCanvas(baseRes.canvas, state.brightness));
+      return brightCache.get(state.brightness);
+    }
+    function applyBrightness() {
+      if (closed || !baseRes) return;
+      vp.replaceContent({ source: sourceForBrightness(), width: baseRes.width, height: baseRes.height });
+    }
+
     const ctrl = RS.UI.openModal({
       title: entry.rel, subtitle: "汎用画像ビューア", size: "lg",
-      onClose: () => { closed = true; token++; if (vp) vp.destroy(); state.viewer = null; }
+      onClose: () => {
+        closed = true; token++; baseRes = null; brightCache.clear();
+        if (vp) vp.destroy();
+        state.viewer = null; state.viewerApplyBrightness = null;
+      }
     });
     ctrl.body.appendChild(wrap);
     ctrl.footer.append(prevBtn, footCount, nextBtn);
@@ -257,6 +303,8 @@
       onChange: z => { zoomLabel.textContent = Math.round(z * 100) + "%"; }
     });
     state.viewer = ctrl;
+    state.viewerApplyBrightness = applyBrightness;
+    syncBrightnessUI();
     btnOut.addEventListener("click", () => vp.zoomStep(-1));
     btnIn.addEventListener("click", () => vp.zoomStep(1));
     btnFit.addEventListener("click", () => vp.fit());
@@ -284,6 +332,7 @@
       footCount.textContent = (pos + 1) + " / " + list.length;
       prevBtn.disabled = pos <= 0;
       nextBtn.disabled = pos >= list.length - 1;
+      baseRes = null; brightCache.clear();
       vp.setContent(null);
       clear(meta);
       clear(msg);
@@ -291,8 +340,9 @@
       msg.hidden = false;
       Images.decodeBlob(en.ref.blob, en.format).then(res => {
         if (closed || my !== token) return;
+        baseRes = res;
         msg.hidden = true;
-        vp.setContent({ source: res.canvas, width: res.width, height: res.height });
+        vp.setContent({ source: sourceForBrightness(), width: res.width, height: res.height });
         renderMeta(en, res);
       }).catch(err => {
         if (closed || my !== token) return;
