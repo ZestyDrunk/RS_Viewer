@@ -17,7 +17,7 @@
     groups: [], activeGroupKey: null,
     items: [], filtered: [], typeCounts: {},
     selectedKey: null,
-    page: 1, pageSize: 30, typeFilter: "all", query: "",
+    page: 1, pageSize: 28, typeFilter: "all", query: "",
     busy: false,
     thumbs: null, viewport: null,
     previewItem: null, previewFrame: 0, previewToken: 0, previewModel: null,
@@ -58,7 +58,7 @@
       applyFilter({ forceFirst: true });
     }, 140));
     els.pageSizeSelect.addEventListener("change", () => {
-      state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 30;
+      state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 28;
       const idx = state.filtered.findIndex(it => it.key === state.selectedKey);
       state.page = idx >= 0 ? Math.floor(idx / state.pageSize) + 1 : 1;
       renderList();
