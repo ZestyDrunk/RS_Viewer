@@ -44,6 +44,7 @@
     stage: null, savedScrollY: 0
   };
   let parseSeq = 0;
+  let pickToken = null; // フォルダー選別中〜解析開始前の「中止」用トークン
   const els = {};
   let stageCanvas, stageCtx, stageCheckerCanvas = null, dragState = null;
 
@@ -172,28 +173,36 @@
   // loading
   // =====================================================================================
   function pick(folder) {
-    const opts = folder ? { directory: true } : { accept: ".sad,.sad1,.sad2,.plt,.dat", multiple: true };
-    RS.UI.pickFiles(opts).then(async files => {
-      if (!files.length) return;
+    if (state.busy || RS.UI.isPicking()) { RS.UI.toast("読み込み中です"); return; }
+    // フォルダー選択はブラウザの列挙に時間がかかるため、ダイアログを開く前から busy バーに「選別中」を出す
+    const opts = folder ? { directory: true, pickText: "フォルダーを選別中です…" } : { accept: ".sad,.sad1,.sad2,.plt,.dat", multiple: true };
+    RS.UI.pickFiles(opts).then(files => {
+      if (!files.length) return; // キャンセル / 中止 (pickFiles が事前表示を閉じる)
       if (state.busy) { RS.UI.toast("読み込み中です"); return; }
-      // 先に状態を出して 1 フレーム描画してから、ファイル確認 (重い同期処理) に入る
-      if (folder) { RS.UI.busy("フォルダー内のファイルを確認中…"); await RS.UI.nextPaint(); }
+      let token = null;
+      if (folder) {
+        token = { cancelled: false };
+        pickToken = token;
+        RS.UI.busy("フォルダー内のファイルを選別中です…", { onCancel: () => { token.cancelled = true; pickToken = null; RS.UI.busyHide(); } });
+      }
       let entries;
       try { entries = RS.Files.fromFileList(files, folder ? { exts: ["sad", "sad1", "sad2", "plt", "dat"], stripRootComponent: true, lazySize: true } : undefined); }
-      catch (ex) { RS.UI.busyHide(); RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
-      loadEntries(entries, folder);
+      catch (ex) { RS.UI.busyHide(); pickToken = null; RS.UI.toast("読み込めません: " + (ex.message || ex), "error"); return; }
+      if (token && token.cancelled) return;
+      loadEntries(entries, folder, token);
     });
   }
 
   // 外部パレット (.plt) だけを追加する (単体 SAD を開いた後に色を合わせる用)
   function pickPlt() {
+    if (state.busy || RS.UI.isPicking()) { RS.UI.toast("読み込み中です"); return; }
     RS.UI.pickFiles({ accept: ".plt", multiple: true }).then(files => {
       if (files.length) loadEntries(RS.Files.fromFileList(files), false);
     });
   }
 
   async function handleDrop(dt) {
-    if (state.busy) { RS.UI.toast("読み込み中です"); return; }
+    if (state.busy || RS.UI.isPicking()) { RS.UI.toast("読み込み中です"); return; }
     const entries = await RS.Files.collectFromDrop(dt);
     const strict = entries.some(e => e.path.indexOf("/") >= 0);
     loadEntries(entries, strict);
@@ -231,14 +240,17 @@
     if (state.catalogMode === "files") syncFileCatalogLive();
   }
 
-  async function loadEntries(rawEntries, strict) {
-    if (state.busy) { RS.UI.busyHide(); RS.UI.toast("読み込み中です"); return; }
+  async function loadEntries(rawEntries, strict, token) {
+    if (state.busy) { RS.UI.busyHide(); pickToken = null; RS.UI.toast("読み込み中です"); return; }
+    if (token && token.cancelled) { RS.UI.busyHide(); pickToken = null; return; }
     // 復号テーブル上書き (308Table.dat / 326Table.dat)
+    const prevTables = { t308: state.tables.t308, t326: state.tables.t326 };
     const tableEntries = rawEntries.filter(e => /^(308Table|326Table)\.dat$/i.test(e.name));
     let tableChanged = false;
     for (const te of tableEntries) {
       try {
         const buf = new Uint8Array(await te.file.arrayBuffer());
+        if (token && token.cancelled) { RS.UI.busyHide(); pickToken = null; return; }
         if (/^308/i.test(te.name) && buf.length >= 308) { state.tables.t308 = buf.slice(0, 308); tableChanged = true; }
         else if (/^326/i.test(te.name) && buf.length >= 326) { state.tables.t326 = buf.slice(0, 326); tableChanged = true; }
       } catch (e) { /* ignore */ }
@@ -266,35 +278,34 @@
       if (set.has(sz)) return false;
       set.add(sz); return true;
     });
-    // 解析用の実行コンテキスト (plt 読み込み中もキャンセルできるよう先に作る)
+    // 解析用の実行コンテキスト (plt 読み込み中も「中止」でキャンセルできるよう先に作る)
     const run = {
       id: ++parseSeq, total: list.length, done: 0, ok: 0, err: 0, cards: 0, cancelled: false,
-      nextIssue: 0, nextCommit: 0, results: new Array(list.length), currentRel: ""
+      nextIssue: 0, nextCommit: 0, results: new Array(list.length), currentRel: "",
+      prevTables, tableChanged, pltStart: null
     };
     let pltRes = { added: 0, failed: 0, firstError: "" };
     if (pltEntries.length) {
-      // .plt の読み込み中も画面に進捗を出す (解析開始前に固まって見えないように)。
-      // SAD もある場合は先に一覧 (空または既存) を出しておき、「クリア」でキャンセルできるようにする。
+      // .plt の読み込み中も画面に進捗を出す。解析開始までは画面を切り替えず、busy バーの「中止」で
+      // キャンセルできるようにする (追加しかけた .plt / テーブルは中止時に元へ戻す)。
       state.busy = true;
       state.parseRun = run;
-      if (list.length && !state.stage) {
-        rebuildChips();
-        if (!state.entries.length) { state.page = 1; renderCatalog(); }
-        else if (state.catalogMode === "files") syncFileCatalogLive();
-      }
+      run.pltStart = state.plts.length;
       const showBar = pltEntries.length >= 8; // 少件数では進捗バーは出さず件数表示のみ
       const pltOpts = (done, total) => showBar ? { ratio: total ? done / total : 1, sub: fmtInt(done) + " / " + fmtInt(total) } : { sub: fmtInt(done) + " / " + fmtInt(total) };
-      RS.UI.busy("外部パレット (.plt) を確認中…", pltOpts(0, pltEntries.length));
+      const onCancel = () => abortLoading(run);
+      RS.UI.busy("外部パレット (.plt) を確認中…", Object.assign(pltOpts(0, pltEntries.length), { onCancel }));
       pltRes = await addPltEntries(pltEntries, run, (done, total) => {
-        RS.UI.busy("外部パレット (.plt) を確認中…", pltOpts(done, total));
+        RS.UI.busy("外部パレット (.plt) を確認中…", Object.assign(pltOpts(done, total), { onCancel }));
       });
-      if (run.cancelled || state.parseRun !== run) return; // クリアでキャンセルされた
+      if (run.cancelled || state.parseRun !== run) return; // 中止 / クリアでキャンセルされた
       state.parseRun = null;
       state.busy = false;
       RS.UI.busyHide();
       if (pltRes.failed && pltRes.firstError) RS.UI.toast("一部の .plt を読み込めません: " + pltRes.firstError, "error", 3600);
     }
     if (!list.length) {
+      pickToken = null;
       RS.UI.busyHide();
       if (pltRes.added || pltRes.failed) {
         refreshPalettes();
@@ -313,9 +324,10 @@
 
     state.busy = true;
     state.parseRun = run;
+    pickToken = null;
     RS.UI.busyHide(); // ここからは一覧内の解析中表示 (parseStatus) に切り替える
     els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
-    // 解析開始直後から一覧 (空または既存) を出し、解析中表示を出す
+    // 解析開始と同時に一覧 (空または既存) へ切り替え、解析中表示を出す
     if (!state.stage) {
       rebuildChips();
       if (!state.entries.length) { state.page = 1; renderCatalog(); }
@@ -389,6 +401,21 @@
     RS.UI.toast(run.ok + " ファイル / " + fmtInt(run.cards) + " ANM を追加" +
       (pltRes.added ? "・外部 .plt " + pltRes.added + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") : "") +
       (run.err ? "（失敗 " + run.err + " ファイル）" : ""), run.err ? "info" : "success");
+  }
+
+  // 解析開始前 (.plt 読み込み中) の「中止」: 実行をキャンセルし、追加しかけた .plt / テーブルを元に戻す
+  function abortLoading(run) {
+    if (!run) { RS.UI.busyHide(); return; }
+    run.cancelled = true;
+    if (run.pltStart != null && state.plts.length > run.pltStart) state.plts.length = run.pltStart;
+    if (run.tableChanged && run.prevTables) {
+      state.tables.t308 = run.prevTables.t308; state.tables.t326 = run.prevTables.t326;
+    }
+    if (state.parseRun === run) state.parseRun = null;
+    state.busy = false;
+    pickToken = null;
+    RS.UI.busyHide();
+    RS.UI.toast("読み込みを中止しました", "info", 2400);
   }
 
   // =====================================================================================
@@ -592,6 +619,7 @@
     const wasParsing = !!state.parseRun;
     if (state.parseRun) { state.parseRun.cancelled = true; state.parseRun = null; }
     state.busy = false;
+    pickToken = null;
     RS.UI.busyHide();
     hideParseStatus();
     els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";

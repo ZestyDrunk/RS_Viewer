@@ -53,6 +53,13 @@ RS.UI = (() => {
   }
 
   // ---- file pickers ---------------------------------------------------------------
+  // opts.pickText: ダイアログを開く前に busy バーで表示する文言 (フォルダー選択用)。
+  //   ブラウザはフォルダー選択後に change イベントを返すまで中身を列挙するため、その間 (大量フォルダーでは
+  //   数秒〜十数秒) 何も表示されないのを防ぐ。中止ボタン / ダイアログの cancel で表示を消して空配列を返す。
+  //   キャンセルを検知できる環境 ("oncancel" in input) でのみ事前表示する。
+  // isPicking(): フォルダー選別中 (ダイアログ表示〜change 到着まで)。他の読み込み・ドロップをブロックする用。
+  let picking = false;
+  function isPicking() { return picking; }
   function pickFiles(opts) {
     const o = opts || {};
     return new Promise(resolve => {
@@ -60,18 +67,43 @@ RS.UI = (() => {
       if (o.multiple !== false) input.multiple = true;
       if (o.accept) input.accept = o.accept;
       if (o.directory) { input.webkitdirectory = true; input.setAttribute("webkitdirectory", ""); }
-      input.addEventListener("change", () => {
-        // FileList のまま返す (大量フォルダーで重い Array.from を、呼び出し側が状態表示を出した後に回すため)
-        const files = input.files || [];
+      let settled = false, preBusy = false;
+      const cleanup = () => {
+        input.removeEventListener("change", onChange);
+        input.removeEventListener("cancel", onCancel);
         if (input.parentNode) input.parentNode.removeChild(input);
+      };
+      let settle = null;
+      function onChange() {
+        // FileList のまま返す (大量フォルダーで重い Array.from を、呼び出し側が状態表示を出した後に回すため)。
+        // 事前表示は呼び出し側が「フォルダー内のファイルを選別中…」等へ更新してから隠す。
+        settle(input.files || [], false);
+      }
+      function onCancel() {
+        // ダイアログでキャンセル: 事前表示を消して空で返す
+        settle([], true);
+      }
+      function abortFromBusy() {
+        // busy バーの「中止」: 表示を閉じ、後から届く change は無視する (settled 済みのため)
+        settle([], true);
+      }
+      settle = (files, hideBusy) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (preBusy) picking = false;
+        if (hideBusy && preBusy) busyHide();
         resolve(files);
-      });
-      input.addEventListener("cancel", () => {
-        if (input.parentNode) input.parentNode.removeChild(input);
-        resolve([]);
-      });
+      };
+      input.addEventListener("change", onChange);
+      input.addEventListener("cancel", onCancel);
+      if (o.pickText && "oncancel" in input) {
+        preBusy = true;
+        picking = true;
+        busy(o.pickText, { onCancel: abortFromBusy });
+      }
       document.body.appendChild(input);
-      input.click();
+      try { input.click(); } catch (err) { settle([], true); }
     });
   }
 
@@ -172,29 +204,44 @@ RS.UI = (() => {
     }
   }
 
-  // ---- busy status bar (解析前のフォルダー確認・.plt 読み込みなども画面に出す) --------------
-  let busyEl = null;
+  // ---- busy status bar (フォルダー選別中・.plt 読み込みなども画面に出す) ----------------------
+  let busyEl = null, busyCancelCb = null;
   function ensureBusy() {
     if (busyEl) return busyEl;
     busyEl = el("div", { class: "rs-busy", attrs: { id: "rsBusy", role: "status", "aria-live": "polite", hidden: "" } },
       el("div", { class: "rs-busy-head" },
         el("span", { class: "rs-busy-spin", attrs: { "aria-hidden": "true" } }),
         el("span", { class: "rs-busy-text" }),
-        el("span", { class: "rs-busy-sub" })),
+        el("span", { class: "rs-busy-sub" }),
+        el("button", { class: "rs-busy-cancel", type: "button", text: "中止", attrs: { hidden: "", "aria-label": "読み込みを中止" } })),
       el("div", { class: "rs-progress-bar rs-busy-bar" }, el("div", { class: "rs-progress-fill rs-busy-fill" })));
+    busyEl.querySelector(".rs-busy-cancel").addEventListener("click", () => {
+      const cb = busyCancelCb;
+      if (typeof cb === "function") cb();
+      else busyHide();
+    });
     document.body.appendChild(busyEl);
     return busyEl;
   }
-  // text: 表示文言 (null/"" で非表示), opts: { ratio: 0..1 | null, sub: "n / N" }
+  // text: 表示文言 (null/"" で非表示), opts: { ratio: 0..1 | null, sub: "n / N", onCancel: fn }
+  // onCancel を渡すと「中止」ボタンを表示する (渡さない呼び出しでは非表示)
   function busy(text, opts) {
     if (text == null || text === "") { busyHide(); return; }
     const o = opts || {};
     const box = ensureBusy();
     const tx = box.querySelector(".rs-busy-text"), sb = box.querySelector(".rs-busy-sub");
     const bar = box.querySelector(".rs-busy-bar"), fill = box.querySelector(".rs-busy-fill");
+    const cancel = box.querySelector(".rs-busy-cancel");
     const t = String(text), sub = o.sub == null ? "" : String(o.sub);
     if (tx.textContent !== t) tx.textContent = t;
     if (sb.textContent !== sub) sb.textContent = sub;
+    if (typeof o.onCancel === "function") {
+      busyCancelCb = o.onCancel;
+      if (cancel.hidden) cancel.hidden = false;
+    } else {
+      busyCancelCb = null;
+      if (!cancel.hidden) cancel.hidden = true;
+    }
     if (typeof o.ratio === "number" && isFinite(o.ratio)) {
       if (bar.hidden) bar.hidden = false;
       const w = Math.round(Math.max(0, Math.min(1, o.ratio)) * 100) + "%";
@@ -207,8 +254,10 @@ RS.UI = (() => {
   }
   function busyHide() {
     if (!busyEl) return;
+    busyCancelCb = null;
     if (!busyEl.hidden) busyEl.hidden = true;
     const fill = busyEl.querySelector(".rs-busy-fill"); if (fill) fill.style.width = "0%";
+    const cancel = busyEl.querySelector(".rs-busy-cancel"); if (cancel && !cancel.hidden) cancel.hidden = true;
   }
   // 1 フレーム描画させてから重い同期処理へ進むための待ち (背景タブでは setTimeout で保険)
   function nextPaint() {
@@ -220,5 +269,5 @@ RS.UI = (() => {
     });
   }
 
-  return { toast, wireDrop, pickFiles, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl, busy, busyHide, nextPaint };
+  return { toast, wireDrop, pickFiles, isPicking, badgeEl, formatBadge, BADGE, openModal, pager, scrollToEl, busy, busyHide, nextPaint };
 })();
