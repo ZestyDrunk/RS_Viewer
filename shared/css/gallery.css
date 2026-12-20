@@ -249,13 +249,22 @@
 .rs-attach[open] > summary::before { transform: rotate(90deg); }
 .rs-attach-count { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-dark); }
 .rs-attach-body { padding: 4px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
-.rs-attach-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px 12px; }
-.rs-attach-slot { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+.rs-attach-grid { display: grid; grid-template-columns: 1fr; gap: 6px 12px; }
+.rs-attach-slot { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto auto; align-items: center; gap: 7px; }
+.rs-attach-slot.is-manual-add { grid-template-columns: 76px minmax(0, 1fr); margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .rs-attach-slot label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .rs-attach-slot .rs-select { width: 100%; height: 34px; font-size: 12.5px; padding: 4px 8px; }
+.rs-attach-role { font-size: 11.5px; font-weight: 700; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px; padding: 2px 6px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-attach-file { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-attach-remove { height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-3); font-family: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.rs-attach-remove:hover { border-color: var(--line-strong); color: var(--ink); }
+.rs-attach-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .rs-attach-vis { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
 .rs-attach-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rs-attach-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .rs-attach-note { font-size: 12px; color: var(--ink-3); }
+.rs-attach-msg { display: block; font-size: 12px; color: var(--ink-3); line-height: 1.55; grid-column: 1 / -1; }
+.rs-attach-msg.is-warn { color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; }
 
 /* ---- modal viewer (SD / SMI / Asset / Images) ------------------------------------------ */
 .rs-viewer-stage {

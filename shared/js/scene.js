@@ -25,11 +25,15 @@ RS.SadScene = (() => {
     11: { name: "FLIP", op: "source-over", alpha: 1, filter: "none" }
   };
 
-  const ATTACHMENT_KEYS = ["weapon", "weaponEffect", "shield", "shieldEffect", "effect", "additional"];
-  const ATTACHMENT_LABELS = {
-    weapon: "武器", weaponEffect: "武器効果", shield: "盾",
-    shieldEffect: "盾効果", effect: "攻撃効果", additional: "追加効果"
+  // 追加SAD (衣装パーツ) の役割と描画順。ゲーム (cCostumeShopWindow.cpp) 準拠:
+  //   背面パス = 盾 → 武器 → 翼 → 各FX / 本体 / 前面パス = 体型FX → 盾 → 武器 → 翼 → 各FX → SWING → front
+  //   各パーツは自身の back フレームビットで背面/前面を行き来する (wingBehind は常に背面)。
+  const ATTACH_ROLE_LABELS = {
+    weapon: "武器", shield: "盾", wing: "翼", wingFx: "翼FX",
+    bodyFx: "体型FX", weaponFx: "武器FX", shieldFx: "盾FX", swing: "スイング", front: "前面FX", manual: "追加SAD"
   };
+  const ATTACH_BACK_ORDER = ["shield", "weapon", "wing", "shieldFx", "weaponFx", "wingFx", "manual"];
+  const ATTACH_FRONT_ORDER = ["bodyFx", "shield", "weapon", "wing", "shieldFx", "weaponFx", "wingFx", "swing", "front", "manual"];
 
   // 標準番号の参考ラベル (一般的な標準番号。特殊なモンスター・職は固有番号あり)
   const ANM_HINTS = {
@@ -198,10 +202,9 @@ RS.SadScene = (() => {
     resetCanvasState(g);
   }
 
-  // ---- attachments (閲覧用の重ね合わせ) ------------------------------------------------
-  // attachments: {slot: {model, renderer, visible}}
-  function attachmentFrameInfo(slot, attachments, itemIndex, frame, dir, opts) {
-    const a = attachments && attachments[slot];
+  // ---- attachments (閲覧用の重ね合わせ: 衣装パーツ) ---------------------------------------
+  // attachments: [{ model, renderer, visible, role, wingBehind, roleLabel }]
+  function attachmentFrameInfo(a, itemIndex, frame, dir, opts) {
     if (!a || a.visible === false || !a.model || !a.renderer) return null;
     const anm = a.model.animations[itemIndex];
     if (!anm || !anm.frameCount || !anm.directCount) return null;
@@ -215,29 +218,29 @@ RS.SadScene = (() => {
       color: opts.color !== false, blend: opts.blend !== false,
       shadow: false, layer: false, rawBlend: !!opts.rawBlend
     });
+    const role = a.role || "manual";
+    const back = !!(anm.backFrame[pos] || 0);
+    const inBackOrder = ATTACH_BACK_ORDER.indexOf(role) >= 0;
+    // 背面パスに含まれる役割だけが背面になれる (体型FX/SWING/front は常に前面)。
+    const effectiveBack = inBackOrder ? (a.wingBehind ? true : back) : false;
     return {
-      slot, model: a.model, renderer: a.renderer, anmIndex: itemIndex, anm,
-      frame: f, direct: d, pos, sprite, back: !!(anm.backFrame[pos] || 0),
+      slot: role, role, roleLabel: a.roleLabel || ATTACH_ROLE_LABELS[role] || "追加SAD",
+      model: a.model, renderer: a.renderer, anmIndex: itemIndex, anm,
+      frame: f, direct: d, pos, sprite, back, effectiveBack,
       comp, opacity: anmOpacity(anm, frame)
     };
   }
 
   function sceneOrder(attachments, itemIndex, frame, dir, opts) {
-    const layers = {};
-    for (const k of ATTACHMENT_KEYS) layers[k] = attachmentFrameInfo(k, attachments, itemIndex, frame, dir, opts);
-    if (layers.weaponEffect) layers.weaponEffect.effectiveBack = layers.weapon ? layers.weapon.back : layers.weaponEffect.back;
-    if (layers.weapon) layers.weapon.effectiveBack = layers.weapon.back;
-    if (layers.shieldEffect) layers.shieldEffect.effectiveBack = layers.shield ? layers.shield.back : layers.shieldEffect.back;
-    if (layers.shield) layers.shield.effectiveBack = layers.shield.back;
-    if (layers.effect) layers.effect.effectiveBack = layers.effect.back;
-    if (layers.additional) layers.additional.effectiveBack = layers.additional.back;
-    const back = [], front = [];
-    for (const k of ["weapon", "weaponEffect", "shield", "shieldEffect", "effect", "additional"]) {
-      if (layers[k] && layers[k].effectiveBack) back.push(layers[k]);
+    const layers = [];
+    const list = Array.isArray(attachments) ? attachments : [];
+    for (const a of list) {
+      const info = attachmentFrameInfo(a, itemIndex, frame, dir, opts);
+      if (info) layers.push(info);
     }
-    for (const k of ["effect", "additional", "shield", "shieldEffect", "weapon", "weaponEffect"]) {
-      if (layers[k] && !layers[k].effectiveBack) front.push(layers[k]);
-    }
+    const idx = (order, role) => { const i = order.indexOf(role); return i < 0 ? order.length : i; };
+    const back = layers.filter(it => it.effectiveBack).sort((x, y) => idx(ATTACH_BACK_ORDER, x.role) - idx(ATTACH_BACK_ORDER, y.role));
+    const front = layers.filter(it => !it.effectiveBack).sort((x, y) => idx(ATTACH_FRONT_ORDER, x.role) - idx(ATTACH_FRONT_ORDER, y.role));
     return { layers, back, front };
   }
 
@@ -291,7 +294,7 @@ RS.SadScene = (() => {
   }
 
   return {
-    PUT_METHODS, ATTACHMENT_KEYS, ATTACHMENT_LABELS, anmHint, eventFlags,
+    PUT_METHODS, ATTACH_ROLE_LABELS, ATTACH_BACK_ORDER, ATTACH_FRONT_ORDER, anmHint, eventFlags,
     runtimeTransparency, anmOpacity, spriteForAnm, validLink, linkChain, colorLayerIsMask, resolveLinkChain,
     drawPutCanvas, attachmentFrameInfo, sceneOrder, composeFullScene, legacyFxChannel
   };

@@ -37,7 +37,7 @@
     entries: [], cards: [], filtered: [], filter: "all", query: "", page: 1, pageSize: 48,
     store: new RS.BufferStore(384 * 1024 * 1024), thumbs: null, busy: false, nextId: 1,
     view: { display: loadDisplay(), bg: "checker", hints: loadHints(), speed: loadSpeed() },
-    attachments: {},
+    attachments: [], attachFileId: null, attachPt: false, attachInfo: null,
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
     catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
     parseRun: null, chipSig: "", fileShown: null,
@@ -59,7 +59,7 @@
      "anmNavRow", "btnAnmPrev", "btnAnmNext", "anmNavStrip",
      "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "btnPrevDir", "dirPos", "btnNextDir", "dirPills",
      "layerToggles", "speedGroup", "speedSeg", "btnSpeed1", "btnSpeedHalf", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
-     "btnClearAttach"].forEach(id => { els[id] = $(id); });
+     "btnAutoAttach", "btnClearAttach"].forEach(id => { els[id] = $(id); });
     stageCanvas = els.stageCanvas; stageCtx = stageCanvas.getContext("2d");
     state.thumbs = new RS.Thumbs();
 
@@ -117,9 +117,18 @@
     els.btnZoomIn.addEventListener("click", () => zoomStep(1));
     els.btnZoomFit.addEventListener("click", () => fitStage());
     els.btnClearAttach.addEventListener("click", () => {
-      for (const slot of SC.ATTACHMENT_KEYS) state.attachments[slot] = { id: null, visible: true };
+      state.attachments = [];
       const st = state.stage;
       if (st) { buildAttachUI(st); applyStageChange(st, { fit: false, rebuildFilm: true }); }
+      else updateAttachCount();
+    });
+    els.btnAutoAttach.addEventListener("click", () => {
+      const st = state.stage;
+      if (!st) return;
+      state.attachPt = false;
+      applyAutoAttach(st, { keepManual: false });
+      buildAttachUI(st);
+      applyStageChange(st, { fit: false, rebuildFilm: true });
     });
 
     // canvas interactions (mouse conveniences only; no keyboard handlers)
@@ -642,7 +651,7 @@
     state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
     state.catalogMode = "files"; state.activeFileId = null; state.filesPage = 1; state.filesQuery = ""; state.showEmptyAnms = false;
     state.chipSig = ""; state.fileShown = null;
-    state.attachments = {};
+    state.attachments = []; state.attachFileId = null; state.attachPt = false; state.attachInfo = null;
     state.plts = [];
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
@@ -1466,18 +1475,20 @@
   // scene composition
   // =====================================================================================
   function resolvedAttachments(st) {
-    const out = {}; let any = false;
-    for (const slot of SC.ATTACHMENT_KEYS) {
-      const a = state.attachments[slot];
+    const out = [];
+    for (const a of state.attachments) {
       if (!a || !a.id) continue;
       if (a.id === st.entry.id) continue;
       const e = state.entries.find(x => x.id === a.id);
       if (!e || !e.model) continue;
       if (!e.stageRenderer) { e.stageRenderer = new RS.Renderer.FrameRenderer(e.model); applyEntryPalette(e); }
-      out[slot] = { model: e.model, renderer: e.stageRenderer, visible: a.visible !== false, entry: e };
-      any = true;
+      out.push({
+        model: e.model, renderer: e.stageRenderer, visible: a.visible !== false,
+        role: a.role || "manual", roleLabel: a.roleLabel || (SC.ATTACH_ROLE_LABELS[a.role] || "追加SAD"),
+        wingBehind: !!a.wingBehind, entry: e, id: a.id
+      });
     }
-    return any ? out : null;
+    return out.length ? out : null;
   }
 
   function paletteSig(e) {
@@ -1488,11 +1499,10 @@
   function sceneKey(st) {
     const d = state.view.display;
     let k = st.anmIndex + "|" + st.dir + "|" + st.frame + "|" + (d.color ? 1 : 0) + (d.blend ? 1 : 0) + (d.rawBlend ? 1 : 0) + (d.shadow ? 1 : 0) + (d.layer ? 1 : 0) + (d.link ? 1 : 0) + "|pal:" + paletteSig(st.entry);
-    for (const slot of SC.ATTACHMENT_KEYS) {
-      const a = state.attachments[slot];
+    for (const a of state.attachments) {
       if (a && a.id && a.id !== st.entry.id) {
         const ae = state.entries.find(x => x.id === a.id);
-        k += "|" + slot + ":" + a.id + ":" + (a.visible !== false ? 1 : 0) + ":" + (ae ? paletteSig(ae) : "");
+        k += "|" + a.role + ":" + a.id + ":" + (a.visible !== false ? 1 : 0) + ":" + (a.wingBehind ? 1 : 0) + ":" + (ae ? paletteSig(ae) : "");
       }
     }
     return k;
@@ -1503,7 +1513,7 @@
     await state.store.ensure(m);
     const atts = resolvedAttachments(st);
     if (atts) {
-      for (const slot of Object.keys(atts)) await state.store.ensure(atts[slot].model);
+      for (const a of atts) await state.store.ensure(a.model);
       await state.store.ensure(m);
     }
     return SC.composeFullScene(m, st.renderer, {
@@ -1805,9 +1815,9 @@
       ["色レイヤー補正", anchorSpan],
       ["LINK チェーン", linkSpan]
     ]));
-    const attItems = st.scene ? Object.values(st.scene.ordered.layers).filter(Boolean) : [];
+    const attItems = st.scene ? st.scene.ordered.layers.filter(Boolean) : [];
     if (attItems.length) {
-      const txt = attItems.map(it => SC.ATTACHMENT_LABELS[it.slot] + "  " + it.model.name + "  / SPR " + it.sprite + "  / " + (it.effectiveBack ? "BACK" : "FRONT")).join("\n");
+      const txt = attItems.map(it => (it.roleLabel || SC.ATTACH_ROLE_LABELS[it.role] || "追加SAD") + "  " + it.model.name + "  / SPR " + it.sprite + "  / " + (it.effectiveBack ? "BACK" : "FRONT")).join("\n");
       viewCard.appendChild(el("div", { class: "rs-info-note" }, el("b", { text: "重ね合わせ:" }), el("div", { style: { whiteSpace: "pre-line", marginTop: "2px" }, text: txt })));
     }
     if (st.sceneError) viewCard.appendChild(el("div", { class: "rs-info-note is-warn", text: "描画エラー: " + st.sceneError }));
@@ -1840,8 +1850,8 @@
     const rel = releaseInfo(st);
     if (rel) lines.push("Release D" + rel.d + " (" + rel.x + ", " + rel.y + ")");
     if (live.link !== "なし") lines.push("LINK   " + live.link);
-    const attItems = st.scene ? Object.values(st.scene.ordered.layers).filter(Boolean) : [];
-    for (const it of attItems) lines.push(SC.ATTACHMENT_LABELS[it.slot] + "   " + it.model.name + " / SPR " + it.sprite + (it.effectiveBack ? " [BACK]" : ""));
+    const attItems = st.scene ? st.scene.ordered.layers.filter(Boolean) : [];
+    for (const it of attItems) lines.push((it.roleLabel || SC.ATTACH_ROLE_LABELS[it.role] || "追加SAD") + "   " + it.model.name + " / SPR " + it.sprite + (it.effectiveBack ? " [BACK]" : ""));
     const text = lines.join("\n");
     if (st._overlayText !== text) { ov.textContent = text; st._overlayText = text; }
     ov.hidden = false;
@@ -2034,49 +2044,148 @@
   }
 
   // =====================================================================================
-  // stage: attachments (追加SADの重ね合わせ)
+  // stage: attachments (追加SADの重ね合わせ: 衣装対応表による自動選択 + 手動追加)
   // =====================================================================================
+  const ATTACH_FOLDER_ORDER = ["cosbody", "cosequipment", "equipment"];
+  function attachPartLabel(part, e) {
+    let label = SC.ATTACH_ROLE_LABELS[part.role] || "追加SAD";
+    const lower = (e.name || "").toLowerCase();
+    if (part.role === "wing") {
+      if (/(^|[_\s])wing_?l(\.|_|$)|wingl(\.|_|$)|_wg_l(\.|_|$)/.test(lower)) label = "翼L";
+      else if (/(^|[_\s])wing_?r(\.|_|$)|wingr(\.|_|$)|_wg_r(\.|_|$)/.test(lower)) label = "翼R";
+    } else if (part.role === "weapon" || part.role === "weaponFx") {
+      if (/weapon_?b(\.|_|$)|_mw_b(\.|_|$)|cannon_b(\.|_|$)/.test(lower)) label += "B";
+      else if (/weapon_?f(\.|_|$)|_mw_f(\.|_|$)|cannon_f(\.|_|$)/.test(lower)) label += "F";
+    }
+    return label;
+  }
+  // ゲーム (resolveCostumePath) と同じく cosbody → cosequipment → equipment の順で優先
+  function attachFolderRank(rel) {
+    const segs = String(rel || "").toLowerCase().split("/");
+    const dirs = segs.slice(0, -1);
+    if (!dirs.length) return 8;
+    const i = ATTACH_FOLDER_ORDER.indexOf(dirs[0]);
+    if (i < 0) return 9;
+    return dirs.length === 1 ? i : 3 + i;
+  }
+  function findAttachEntry(baseLower, excludeId, excludeNameLower) {
+    let best = null, bestRank = 99;
+    for (const e of state.entries) {
+      if (!e.model || e.id === excludeId) continue;
+      const n = (e.name || "").toLowerCase();
+      if (n !== baseLower || n === excludeNameLower) continue;
+      const r = attachFolderRank(e.rel || e.path || "");
+      if (r < bestRank) { best = e; bestRank = r; }
+    }
+    return best;
+  }
+  function applyAutoAttach(st, opts) {
+    const o = opts || {};
+    const info = (RS.SadCostume && typeof RS.SadCostume.lookup === "function") ? RS.SadCostume.lookup(st.entry.name) : null;
+    state.attachInfo = info;
+    const manual = o.keepManual ? state.attachments.filter(p => p.auto === false && p.id) : [];
+    const parts = manual.slice();
+    const used = new Set(parts.map(p => p.id));
+    if (info) {
+      const curLower = (st.entry.name || "").toLowerCase();
+      const want = info.parts.concat(state.attachPt ? info.extra : []);
+      const seen = new Set();
+      for (const part of want) {
+        if (part.role === "body") continue; // 本体はメイン表示 (追加パーツではない)
+        if (seen.has(part.name) || part.name === curLower) continue;
+        seen.add(part.name);
+        const e = findAttachEntry(part.name, st.entry.id, curLower);
+        if (!e || used.has(e.id)) continue;
+        used.add(e.id);
+        parts.push({ id: e.id, role: part.role, roleLabel: attachPartLabel(part, e), visible: true, auto: true, wingBehind: !!part.wingBehind });
+      }
+    }
+    state.attachments = parts;
+    state.attachFileId = st.entry.id;
+  }
   function updateAttachCount() {
     let n = 0;
-    for (const slot of SC.ATTACHMENT_KEYS) { const a = state.attachments[slot]; if (a && a.id) n++; }
+    for (const a of state.attachments) if (a && a.id && a.visible !== false) n++;
     els.attachCount.textContent = String(n);
   }
-
   function attachCandidates(st) {
-    return state.entries.filter(e => e.model && e.id !== st.entry.id);
+    return state.entries.filter(e => e.model && e.id !== st.entry.id && !state.attachments.some(p => p.id === e.id));
   }
-
   function buildAttachUI(st) {
+    // ファイルが変わったときだけ自動選択をやり直す (同じファイル内の ANM 移動ではユーザーの ON/OFF を保持)
+    if (state.attachFileId !== st.entry.id) {
+      state.attachPt = false;
+      applyAutoAttach(st, { keepManual: false });
+    }
     const grid = els.attachGrid;
     clear(grid);
-    const candidates = attachCandidates(st);
-    for (const slot of SC.ATTACHMENT_KEYS) {
-      const cur = state.attachments[slot] || (state.attachments[slot] = { id: null, visible: true });
-      if (cur.id && !candidates.some(e => e.id === cur.id)) cur.id = null;
-      const sel = el("select", { class: "rs-select", attrs: { "aria-label": SC.ATTACHMENT_LABELS[slot] + " に重ねる SAD" } });
-      sel.appendChild(el("option", { value: "", text: "(なし)" }));
-      for (const c of candidates) {
-        const b = RS.UI.BADGE[c.model.format.kind] || RS.UI.BADGE.PLAIN;
-        sel.appendChild(el("option", { value: String(c.id), text: c.rel + "  [" + b[0] + "]" }));
+    const info = state.attachInfo;
+    const curLower = (st.entry.name || "").toLowerCase();
+    if (info) {
+      const want = info.parts.concat(state.attachPt ? info.extra : []);
+      let loaded = 0, total = 0;
+      const seen = new Set();
+      for (const p of want) {
+        if (p.role === "body" || p.name === curLower || seen.has(p.name)) continue;
+        seen.add(p.name); total++;
+        if (findAttachEntry(p.name, st.entry.id, curLower)) loaded++;
       }
-      sel.value = cur.id ? String(cur.id) : "";
+      grid.appendChild(el("div", { class: "rs-attach-msg", attrs: { id: "attachAutoMsg" },
+        text: "衣装データの対応表に一致するシリーズです: 関連パーツ " + loaded + " / " + total + " 件を読み込み済みから自動選択しました（未読み込みのパーツは表示できません）。" }));
+    } else {
+      grid.appendChild(el("div", { class: "rs-attach-msg is-warn", attrs: { id: "attachAutoMsg" },
+        text: "このファイルは自動選択の対象外です（対応表にないため推測では付けません）。必要な場合は下の手動追加から選んでください。" }));
+    }
+    for (const part of state.attachments) {
+      const e = state.entries.find(x => x.id === part.id);
+      if (!e) continue;
       const chk = el("input", { type: "checkbox" });
-      chk.checked = cur.visible !== false;
-      sel.addEventListener("change", () => {
-        const id = sel.value ? parseInt(sel.value, 10) : null;
-        state.attachments[slot] = { id, visible: chk.checked };
+      chk.checked = part.visible !== false;
+      chk.addEventListener("change", () => {
+        part.visible = chk.checked;
         updateAttachCount();
         const cur2 = state.stage; if (cur2 === st) applyStageChange(cur2, { fit: false, rebuildFilm: true });
       });
-      chk.addEventListener("change", () => {
-        const c = state.attachments[slot] || (state.attachments[slot] = { id: null, visible: true });
-        c.visible = chk.checked;
+      const rm = el("button", { class: "rs-attach-remove", type: "button", text: "外す", attrs: { title: "このパーツを外す" } });
+      rm.addEventListener("click", () => {
+        state.attachments = state.attachments.filter(p => p !== part);
+        buildAttachUI(st);
         const cur2 = state.stage; if (cur2 === st) applyStageChange(cur2, { fit: false, rebuildFilm: true });
       });
-      grid.appendChild(el("div", { class: "rs-attach-slot" },
-        el("label", { text: SC.ATTACHMENT_LABELS[slot] }), sel,
-        el("label", { class: "rs-attach-vis" }, chk, "表示")));
+      grid.appendChild(el("div", { class: "rs-attach-slot" + (part.auto ? " is-auto" : " is-manual"), dataset: { role: part.role || "manual", auto: part.auto ? "1" : "0", entryId: String(part.id), visible: part.visible !== false ? "1" : "0" } },
+        el("span", { class: "rs-attach-role", text: part.roleLabel || "追加SAD" }),
+        el("span", { class: "rs-attach-file", text: e.rel || e.name, attrs: { title: e.rel || e.name } }),
+        el("label", { class: "rs-attach-vis" }, chk, "表示"),
+        rm));
     }
+    if (info && info.extra && info.extra.length) {
+      const pt = el("input", { type: "checkbox", attrs: { id: "attachPtToggle" } });
+      pt.checked = !!state.attachPt;
+      pt.addEventListener("change", () => {
+        state.attachPt = pt.checked;
+        applyAutoAttach(st, { keepManual: true });
+        buildAttachUI(st);
+        const cur2 = state.stage; if (cur2 === st) applyStageChange(cur2, { fit: false, rebuildFilm: true });
+      });
+      grid.appendChild(el("label", { class: "rs-attach-opt" }, pt, "強化パーツ（PT）も表示"));
+    }
+    const candidates = attachCandidates(st);
+    const sel = el("select", { class: "rs-select", attrs: { "aria-label": "手動で重ねる SAD を追加" } });
+    sel.appendChild(el("option", { value: "", text: "(手動で追加…)" }));
+    for (const c of candidates) {
+      const b = RS.UI.BADGE[c.model.format.kind] || RS.UI.BADGE.PLAIN;
+      sel.appendChild(el("option", { value: String(c.id), text: c.rel + "  [" + b[0] + "]" }));
+    }
+    sel.value = "";
+    sel.addEventListener("change", () => {
+      if (!sel.value) return;
+      const id = parseInt(sel.value, 10);
+      if (!id || state.attachments.some(p => p.id === id)) return;
+      state.attachments.push({ id, role: "manual", roleLabel: "追加SAD", visible: true, auto: false });
+      buildAttachUI(st);
+      const cur2 = state.stage; if (cur2 === st) applyStageChange(cur2, { fit: false, rebuildFilm: true });
+    });
+    grid.appendChild(el("div", { class: "rs-attach-slot is-manual-add" }, el("label", { text: "手動追加" }), sel));
     updateAttachCount();
   }
 
