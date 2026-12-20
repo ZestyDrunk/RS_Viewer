@@ -48,7 +48,7 @@
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
      "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "btnPrevDir", "dirPos", "btnNextDir", "dirPills",
-     "layerToggles", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
+     "layerToggles", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
      "btnClearAttach"].forEach(id => { els[id] = $(id); });
     stageCanvas = els.stageCanvas; stageCtx = stageCanvas.getContext("2d");
     state.thumbs = new RS.Thumbs();
@@ -71,6 +71,11 @@
       state.view.bg = els.bgSelect.value;
       const st = state.stage; if (st) drawStageCanvas(st);
     });
+    els.palSelect.addEventListener("change", () => {
+      const st = state.stage; if (st) applyPaletteValue(st.entry, els.palSelect.value);
+    });
+    els.btnPalPrev.addEventListener("click", () => stepPalette(-1));
+    els.btnPalNext.addEventListener("click", () => stepPalette(1));
     RS.UI.wireDrop(els.dropzone, handleDrop);
 
     // stage controls
@@ -333,12 +338,64 @@
     applyEntryPalette(entry);
   }
 
+  // ---- 操作バーのパレット切替 (外部 .plt がある 8bpp SAD のみ表示) --------------------------------
+  function paletteChoiceValues(e) {
+    if (!e || !e.model || e.model.info.bpp !== 8 || !e.plt) return null;
+    const out = ["embedded"];
+    for (let bi = 0; bi < e.plt.bankCount; bi++) out.push("plt:" + bi);
+    return out;
+  }
+  function paletteChoiceLabel(e, value) {
+    if (value === "embedded") return "内蔵パレット";
+    const bi = parseInt(value.split(":")[1], 10) || 0;
+    return e.plt.bankCount === 1 ? "外部 .plt" : "外部 .plt " + (bi + 1) + "/" + e.plt.bankCount;
+  }
+  function currentPaletteValue(e) {
+    return (e && e.plt && e.paletteMode === "plt") ? ("plt:" + e.pltBank) : "embedded";
+  }
+  function buildPaletteBar(st) {
+    const e = st.entry, vals = paletteChoiceValues(e);
+    if (!vals) { els.palGroup.hidden = true; clear(els.palSelect); return; }
+    els.palGroup.hidden = false;
+    clear(els.palSelect);
+    for (const v of vals) els.palSelect.appendChild(el("option", { value: v, text: paletteChoiceLabel(e, v) }));
+    syncPaletteBar(st);
+  }
+  function syncPaletteBar(st) {
+    const e = st.entry, vals = paletteChoiceValues(e);
+    if (!vals) { els.palGroup.hidden = true; return; }
+    els.palGroup.hidden = false;
+    const cur = currentPaletteValue(e);
+    if (els.palSelect.value !== cur) els.palSelect.value = cur;
+    const infoSel = els.stageInfo.querySelector("select.rs-pal-select");
+    if (infoSel && infoSel.value !== cur) infoSel.value = cur;
+  }
+  function applyPaletteValue(e, value) {
+    if (value === "embedded") setPaletteChoice(e, "embedded", 0);
+    else setPaletteChoice(e, "plt", parseInt(value.split(":")[1], 10) || 0);
+    const cur = state.stage;
+    if (cur && cur.entry === e) {
+      syncPaletteBar(cur);
+      applyStageChange(cur, { fit: false, rebuildFilm: true });
+    }
+  }
+  function stepPalette(delta) {
+    const st = state.stage; if (!st) return;
+    const e = st.entry, vals = paletteChoiceValues(e);
+    if (!vals || vals.length < 2) return;
+    const cur = currentPaletteValue(e);
+    const i = Math.max(0, vals.indexOf(cur));
+    const next = vals[((i + delta) % vals.length + vals.length) % vals.length];
+    applyPaletteValue(e, next);
+  }
+
   // .plt 追加後などに、表示中の一覧 / ステージへ反映する
   function afterPaletteRefresh() {
     rebuildChips();
     const st = state.stage;
     if (st) {
       applyEntryPalette(st.entry);
+      buildPaletteBar(st);
       applyStageChange(st, { fit: false, rebuildFilm: true });
     } else if (state.entries.length) {
       renderCatalog();
@@ -772,11 +829,17 @@
     const renderer = e.stageRenderer || (e.stageRenderer = new RS.Renderer.FrameRenderer(m));
     applyEntryPalette(e); // 新規作成した renderer にも外部 .plt パレットを反映
     const anm0 = m.animations[card.anmIndex];
-    const dir0 = anm0 ? frontDirection(anm0) : 0; // 初期方向は正面 (8方向なら 4 = S)
+    const dc0 = Math.max(1, (anm0 && anm0.directCount) || 1);
+    let dir0 = anm0 ? frontDirection(anm0) : 0; // 初期方向は正面 (8方向なら 4 = S)
+    const keep = (opts && opts.keepState) || null;
+    if (keep && keep.dir != null) {
+      // 前/次項目へ移動しても向きを維持する (方向数が減る場合は範囲内に丸める)
+      dir0 = dc0 > 1 ? Math.min(Math.max(0, keep.dir | 0), dc0 - 1) : 0;
+    }
     const startFrame = m.info.imageMode === "raw" ? 0 : firstVisibleFrame(m, renderer, card.anmIndex, dir0);
     const st = {
       card, cardPos: filteredPos, entry: e, model: m, anmIndex: card.anmIndex, dir: dir0, frame: startFrame,
-      zoom: 1, panX: 0, panY: 0, needsFit: true, playing: false, timer: null,
+      zoom: 1, panX: 0, panY: 0, needsFit: true, playing: false, autoPlay: false, timer: null,
       renderer,
       scene: null, sceneKey: null, sceneError: null, filmThumbs: null, filmCards: [], live: null, liveEls: {}
     };
@@ -798,7 +861,13 @@
     buildToggles(st);
     buildDirPills(st);
     buildAttachUI(st);
+    buildPaletteBar(st);
     applyStageChange(st, { fit: true, rebuildFilm: true });
+    if (keep && keep.play) {
+      // 再生中 (または再生の意思を保ったまま) 項目移動 → 新しい ANM でも自動再生を継続する
+      if (anm0 && anm0.frameCount > 1) startPlayback(st);
+      else { st.autoPlay = true; updateTransport(st); }
+    }
     updateAttachCount();
   }
 
@@ -858,7 +927,8 @@
     if (i < 0) return;
     const next = valid[i + delta];
     if (!next) return;
-    openStage(state.filtered.indexOf(next));
+    // 向きと再生状態 (1 フレーム ANM を挟んだ場合の再生の意思を含む) を次の項目へ引き継ぐ
+    openStage(state.filtered.indexOf(next), { keepState: { dir: st.dir, play: !!(st.playing || st.autoPlay) } });
   }
 
   function updateStageHeader(st) {
@@ -1236,12 +1306,7 @@
         }
         sel.value = e.paletteMode === "plt" ? "plt:" + e.pltBank : "embedded";
       } else sel.value = "embedded";
-      sel.addEventListener("change", () => {
-        const v = sel.value;
-        if (v === "embedded") setPaletteChoice(e, "embedded", 0);
-        else setPaletteChoice(e, "plt", parseInt(v.split(":")[1], 10) || 0);
-        const cur = state.stage; if (cur && cur.entry === e) applyStageChange(cur, { fit: false, rebuildFilm: true });
-      });
+      sel.addEventListener("change", () => applyPaletteValue(e, sel.value));
       paletteNode.appendChild(sel);
       if (e.plt) {
         pltNote = el("div", { class: "rs-info-note", text: "外部パレット: " + e.plt.name + "（" + e.plt.label + "）。" + (e.plt.bankCount > 1 ? "バンクを切り替えると染色バリエーションを確認できます。" : "") });
@@ -1478,14 +1543,20 @@
     if (st.playing) { st.playing = false; setText(els.btnPlay, "▶ 再生"); }
   }
 
-  function togglePlay() {
-    const st = state.stage; if (!st) return;
+  function startPlayback(st) {
     const a = currentAnm(st); if (!a || a.frameCount <= 1) return;
-    if (st.playing) { stopPlaybackInternal(); updateTransport(st); return; }
     st.playing = true;
+    st.autoPlay = true;
     updateTransport(st);
     const fps = clamp(a.fps || 10, 1, 60);
     st.timer = setTimeout(() => playbackTick(st, performance.now()), 1000 / fps);
+  }
+
+  function togglePlay() {
+    const st = state.stage; if (!st) return;
+    const a = currentAnm(st); if (!a || a.frameCount <= 1) return;
+    if (st.playing) { stopPlaybackInternal(); st.autoPlay = false; updateTransport(st); return; }
+    startPlayback(st);
   }
 
   async function playbackTick(st, startedAt) {

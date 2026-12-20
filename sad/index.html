@@ -139,11 +139,19 @@
         </div>
         <div class="rs-ctrl-row">
           <div class="rs-toggles" id="layerToggles"></div>
-          <div class="rs-ctrl-group" style="margin-left:auto">
-            <label class="rs-ctrl-label" for="bgSelect">背景</label>
-            <select class="rs-select" id="bgSelect" aria-label="背景">
-              <option value="checker">チェッカー</option><option value="white">白</option><option value="light">グレー</option><option value="dark">ダーク</option>
-            </select>
+          <div class="rs-ctrl-tail">
+            <div class="rs-ctrl-group" id="palGroup" hidden>
+              <label class="rs-ctrl-label" for="palSelect">パレット</label>
+              <button class="rs-btn is-sm" id="btnPalPrev" type="button" aria-label="前のパレット">◀</button>
+              <select class="rs-select rs-ctrl-select" id="palSelect" aria-label="パレット"></select>
+              <button class="rs-btn is-sm" id="btnPalNext" type="button" aria-label="次のパレット">▶</button>
+            </div>
+            <div class="rs-ctrl-group">
+              <label class="rs-ctrl-label" for="bgSelect">背景</label>
+              <select class="rs-select" id="bgSelect" aria-label="背景">
+                <option value="checker">チェッカー</option><option value="white">白</option><option value="light">グレー</option><option value="dark">ダーク</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
