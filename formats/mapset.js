@@ -82,8 +82,11 @@ RS.MapSetFmt = (() => {
     if (bpp !== 8) throw new Error("8bpp 以外のオブジェクトには未対応です (" + bpp + "bpp)");
     const imageCount = u16(u8, 56);
     if (!imageCount || imageCount > 4096) throw new Error("スプライト数が不正です");
-    const anmCount = u8[54], alpha = u8[55], anmType = u8[58], crashType = u8[59];
+    const anmCount = u8[54], byAlpha = u8[55], anmType = u8[58], crashType = u8[59];
     const hasOutline = !!u8[60], hasShadow = !!u8[61], half = !!u8[62];
+    // Engine cOBJ_ANM::Load: byAlpha 0 = normal, else put effect = byAlpha - 1.
+    // 8 = dPUT_HALF_BLENDING (50% blend), 9 = dPUT_COLOR, 7 = normal.
+    const putEffect = byAlpha === 0 ? 7 : byAlpha - 1;
 
     let pos = 64;
     if (pos + 512 > u8.length) throw new Error("パレットがありません");
@@ -157,7 +160,7 @@ RS.MapSetFmt = (() => {
     const fps = (fpsRaw <= 2 || fpsRaw >= 32) ? 8 : fpsRaw;
     const attr = u8.length >= 8 ? i32(u8, u8.length - 8) : 0;
     return {
-      kind: isRbd ? "RBD" : "ROD", bpp, imageCount, anmCount, alpha, anmType, crashType,
+      kind: isRbd ? "RBD" : "ROD", bpp, imageCount, anmCount, alpha: byAlpha, byAlpha, putEffect, anmType, crashType,
       hasOutline, hasShadow, half, putMethod, attr, fps, animations, sprites, repIndex, palette, u8
     };
   }
@@ -176,6 +179,9 @@ RS.MapSetFmt = (() => {
     const d = img.data;
     let bp = sp.dataStart;
     const end = Math.min(sp.dataEnd, u8.length);
+    // dPUT_HALF_BLENDING: engine blends sprite and screen 50/50.
+    const halfBlend = model.putEffect === 8;
+    const pixelAlpha = halfBlend ? 128 : 255;
     let opaque = 0;
     for (let y = 0; y < h; y++) {
       if (bp >= end) break;
@@ -192,7 +198,7 @@ RS.MapSetFmt = (() => {
           if (x >= w) { x++; continue; }
           if (x >= 0) {
             const o = (y * w + x) * 4, c = ci * 3;
-            d[o] = pal[c]; d[o + 1] = pal[c + 1]; d[o + 2] = pal[c + 2]; d[o + 3] = 255; opaque++;
+            d[o] = pal[c]; d[o + 1] = pal[c + 1]; d[o + 2] = pal[c + 2]; d[o + 3] = pixelAlpha; opaque++;
           }
           x++;
         }

@@ -21,7 +21,7 @@
 .ms-folderbar .rs-chip { flex: none; padding: 4px 9px; font-size: 11.5px; gap: 4px; white-space: nowrap; }
 .ms-folderbar .rs-chip-count { font-size: 10.5px; }
 
-.ms-layout { display: grid; grid-template-columns: 388px minmax(0, 1fr); gap: 16px; align-items: start; }
+.ms-layout { display: grid; grid-template-columns: 574px minmax(0, 1fr); gap: 16px; align-items: start; }
 
 .ms-side {
   min-width: 0; padding: 10px 10px 6px;
@@ -42,7 +42,7 @@
 .ms-side .rs-pager .rs-page-btn { min-width: 28px; height: 26px; padding: 0 7px; border-radius: 7px; font-size: 12px; line-height: 1; }
 .ms-side .rs-pager .rs-page-nav { padding: 0 8px; }
 
-.ms-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ms-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .ms-thumb-card {
   display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;
   padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2);
