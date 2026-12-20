@@ -84,7 +84,8 @@ RS.Handoff = (() => {
     try { value = await take(token); } catch (e) { return null; }
     try {
       const url = location.pathname + location.hash;
-      history.replaceState(null, "", url);
+      // 各ビューアが init で設定した履歴状態 (例: { rsView: "sadCatalog" }) を消さない
+      history.replaceState(history.state, "", url);
     } catch (e) { /* ignore */ }
     return value;
   }
