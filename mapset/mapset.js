@@ -21,6 +21,7 @@
     busy: false,
     thumbs: null, viewport: null,
     previewItem: null, previewFrame: 0, previewToken: 0, previewModel: null,
+    autoPlay: true, playing: false, playTimer: null,
     modelCache: new Map()
   };
 
@@ -30,7 +31,7 @@
      "resultInfo", "pagerTop", "thumbGrid", "emptyMsg", "pager",
      "previewBadges", "previewName", "btnPrevItem", "btnNextItem", "itemPos",
      "previewWrap", "previewCanvas", "previewMsg", "btnZoomOut", "btnZoomIn", "btnZoomFit", "btnZoomOne",
-     "zoomLabel", "frameGroup", "btnPrevFrame", "framePos", "btnNextFrame", "bgSelect", "previewInfo"
+     "zoomLabel", "frameGroup", "btnPrevFrame", "framePos", "btnNextFrame", "btnPlay", "bgSelect", "previewInfo"
     ].forEach(id => { els[id] = $(id); });
 
     state.thumbs = new RS.Thumbs();
@@ -73,6 +74,12 @@
     els.bgSelect.addEventListener("change", () => state.viewport.setBackground(els.bgSelect.value));
     els.btnPrevFrame.addEventListener("click", () => stepFrame(-1));
     els.btnNextFrame.addEventListener("click", () => stepFrame(1));
+    els.btnPlay.addEventListener("click", () => {
+      const model = state.previewModel;
+      if (!model || model.imageCount <= 1) return;
+      if (state.playing) stopPlayback(true);
+      else startPlayback(true);
+    });
 
     RS.UI.wireDrop(els.dropzone, handleDrop);
     RS.Handoff.purgeOld();
@@ -341,6 +348,8 @@
     state.items = []; state.filtered = []; state.typeCounts = {};
     state.selectedKey = null; state.page = 1; state.typeFilter = "all"; state.query = "";
     state.modelCache.clear(); state.previewToken++;
+    clearPlayTimer(); state.playing = false; state.previewItem = null; state.previewModel = null;
+    updatePlayButton();
     state.thumbs.reset();
     state.viewport.setContent(null);
     els.searchInput.value = "";
@@ -624,8 +633,49 @@
   }
 
   // ---------------- preview ----------------
+  function clearPlayTimer() {
+    if (state.playTimer != null) { clearTimeout(state.playTimer); state.playTimer = null; }
+  }
+  function updatePlayButton() {
+    if (!els.btnPlay) return;
+    const on = !!state.playing;
+    els.btnPlay.textContent = on ? "■ 停止" : "▶ 再生";
+    els.btnPlay.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  function stopPlayback(remember) {
+    clearPlayTimer();
+    state.playing = false;
+    if (remember) state.autoPlay = false;
+    updatePlayButton();
+  }
+  function startPlayback(remember) {
+    clearPlayTimer();
+    const model = state.previewModel;
+    if (!model || model.imageCount <= 1) { state.playing = false; updatePlayButton(); return; }
+    if (remember) state.autoPlay = true;
+    state.playing = true;
+    updatePlayButton();
+    schedulePlayTick();
+  }
+  function schedulePlayTick() {
+    clearPlayTimer();
+    const model = state.previewModel;
+    if (!state.playing || !state.autoPlay || !model || model.imageCount <= 1) return;
+    const fps = model.fps > 0 ? model.fps : 8;
+    const delay = Math.max(33, Math.round(1000 / fps));
+    state.playTimer = setTimeout(() => {
+      state.playTimer = null;
+      if (!state.playing || !state.autoPlay) return;
+      const item = state.previewItem, m = state.previewModel;
+      if (!item || !m || m.imageCount <= 1) { state.playing = false; updatePlayButton(); return; }
+      state.previewFrame = (state.previewFrame + 1) % m.imageCount;
+      loadPreview(item);
+    }, delay);
+  }
+
   function clearPreview() {
     state.previewToken++;
+    clearPlayTimer(); state.playing = false; updatePlayButton();
     state.previewItem = null; state.previewModel = null; state.previewFrame = 0;
     state.viewport.setContent(null);
     clear(els.previewBadges); clear(els.previewInfo);
@@ -675,6 +725,7 @@
   async function loadPreview(item, opts) {
     const o = opts || {};
     const token = ++state.previewToken;
+    clearPlayTimer();
     state.previewItem = item; state.previewModel = null;
     setPreviewHeader(item);
     els.frameGroup.hidden = true; els.previewMsg.hidden = true;
@@ -716,8 +767,13 @@
       if (emptyFrame) showPreviewMsg("空フレーム", "このスプライトは 0 × 0 です");
       else if (src && src._opaque === 0) showPreviewMsg("描画画素がありません", "透明なスプライトです");
       else els.previewMsg.hidden = true;
+      if (token !== state.previewToken) return;
+      const canPlay = item.type !== "mpr" && frameCount > 1;
+      if (canPlay && state.autoPlay) startPlayback(false);
+      else { state.playing = false; updatePlayButton(); }
     } catch (err) {
       if (token !== state.previewToken) return;
+      clearPlayTimer(); state.playing = false; updatePlayButton();
       state.viewport.setContent(null);
       els.frameGroup.hidden = true;
       setPreviewHeader(item);
@@ -729,6 +785,7 @@
   function stepFrame(delta) {
     const item = state.previewItem, model = state.previewModel;
     if (!item || !model || model.imageCount <= 1) return;
+    if (state.playing) stopPlayback(true);
     state.previewFrame = (state.previewFrame + delta + model.imageCount) % model.imageCount;
     loadPreview(item);
   }

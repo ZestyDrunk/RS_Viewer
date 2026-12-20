@@ -85,6 +85,7 @@
 .ms-ctrl-sub .rs-select { height: 31px; padding: 4px 24px 4px 8px; font-size: 12.5px; }
 .ms-ctrl-sub .rs-ctrl-value { min-width: 46px; font-size: 12px; }
 .ms-ctrl-sub .rs-zoom-label { min-width: 46px; }
+.ms-play-btn { min-width: 70px; padding: 0 8px; }
 
 .ms-info-grid {
   width: 100%; max-width: none; margin: 0; padding: 8px 12px;
