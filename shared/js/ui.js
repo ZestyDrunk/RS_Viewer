@@ -113,8 +113,10 @@ RS.UI = (() => {
   //   (大量フォルダーでも File を一括生成しないので速く、走査中も件数を表示できる)。中止で走査を中断。
   // 非対応環境 / 使えない場合は input (webkitdirectory) にフォールバックし、ボタンを押した瞬間から
   //   「選別中」を表示する (ブラウザの列挙は change まで無表示になるため)。
-  // opts: { id, exts, lazySize, pickText, noteText }
-  // 返り値: Promise<{ entries, cancelled }>。成功時は busy バーを表示したまま返す (呼び出し側の loadEntries が切替)。
+  // opts: { id, exts, lazySize, prefixName, pickText, noteText }
+  //   prefixName: true で選択したフォルダー名をパス先頭に付ける (cosbody/xx.sad の形。複数フォルダ読み込み用)
+  // 返り値: Promise<{ entries, cancelled, folderName }>。成功時は busy バーを表示したまま返す
+  //   (呼び出し側の loadEntries が切替。一時リストに積むだけなら呼び出し側で busyHide する)。
   const FOLDER_NOTE = "大量のファイルがある場合、内部処理でフリーズしたように見えますが処理中です。少しお待ちください";
   const fmtCount = (n) => Number(n || 0).toLocaleString("ja-JP");
 
@@ -122,14 +124,22 @@ RS.UI = (() => {
     const pickText = o.pickText || "フォルダーを選別中です…";
     const note = o.noteText == null ? FOLDER_NOTE : o.noteText;
     const files = await pickFiles({ directory: true, pickText, note });
-    if (!files.length) return { entries: [], cancelled: true }; // キャンセル / 中止 (pickFiles が表示を閉じる)
+    if (!files.length) return { entries: [], cancelled: true, folderName: "" }; // キャンセル / 中止 (pickFiles が表示を閉じる)
     const token = { cancelled: false };
     busy("フォルダー内のファイルを選別中です…", { note, onCancel: () => { token.cancelled = true; busyHide(); } });
-    let entries;
-    try { entries = RS.Files.fromFileList(files, { exts: o.exts, stripRootComponent: true, lazySize: !!o.lazySize }); }
-    catch (ex) { busyHide(); toast("読み込めません: " + (ex.message || ex), "error"); return { entries: [], cancelled: true }; }
-    if (token.cancelled) return { entries: [], cancelled: true };
-    return { entries, cancelled: false };
+    let entries, folderName = "";
+    try {
+      if (o.prefixName) {
+        // 先頭の選択フォルダー名を残す (webkitRelativePath = "cosbody/xx.sad" の形)
+        entries = RS.Files.fromFileList(files, { exts: o.exts, keepRoot: true, lazySize: !!o.lazySize });
+        for (const e of entries) { const i = e.path.indexOf("/"); if (i > 0) { folderName = e.path.slice(0, i); break; } }
+      } else {
+        entries = RS.Files.fromFileList(files, { exts: o.exts, stripRootComponent: true, lazySize: !!o.lazySize });
+      }
+    }
+    catch (ex) { busyHide(); toast("読み込めません: " + (ex.message || ex), "error"); return { entries: [], cancelled: true, folderName: "" }; }
+    if (token.cancelled) return { entries: [], cancelled: true, folderName: "" };
+    return { entries, cancelled: false, folderName };
   }
 
   async function pickFolderFsa(o) {
@@ -142,9 +152,11 @@ RS.UI = (() => {
     } catch (ex) {
       picking = false;
       const n = ex && ex.name;
-      if (n === "AbortError" || n === "NotAllowedError") return { entries: [], cancelled: true };
+      if (n === "AbortError" || n === "NotAllowedError") return { entries: [], cancelled: true, folderName: "" };
       return pickFolderInput(o); // この環境では使えない → 従来の input にフォールバック
     }
+    const folderName = dir.name || "";
+    const namePrefix = (o.prefixName && folderName) ? folderName + "/" : "";
     // ここからが「ダイアログで開くを押した瞬間」。走査中も busy バーで件数を更新する。
     const allow = new Set(Array.from(o.exts || [], x => String(x).toLowerCase()));
     const extOfName = (name) => { const i = name.lastIndexOf("."); return i >= 0 ? name.slice(i + 1).toLowerCase() : ""; };
@@ -180,32 +192,33 @@ RS.UI = (() => {
     } catch (ex) {
       busyHide(); picking = false;
       toast("フォルダーを読み込めません: " + (ex.message || ex), "error");
-      return { entries: [], cancelled: true };
+      return { entries: [], cancelled: true, folderName: "" };
     }
-    if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true }; }
+    if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true, folderName: "" }; }
     showWalk(); // 最終件数を表示してから次 (getFile / .plt / 解析) へ
     // 表示順をパス順 (大文字小文字を無視) に揃える
     matched.sort((a, b) => { const ra = a.rel.toLowerCase(), rb = b.rel.toLowerCase(); return ra < rb ? -1 : ra > rb ? 1 : 0; });
     const entries = [];
     if (o.lazySize) {
       // SAD: File 化・size 取得は解析ワーカー内で必要になった時点で行う (ここでは読まない)
-      for (const m of matched) entries.push({ file: null, handle: m.handle, name: m.name, path: m.path, rel: m.rel, size: null, ext: m.ext });
+      for (const m of matched) { const p = namePrefix + m.rel; entries.push({ file: null, handle: m.handle, name: m.name, path: p, rel: p, size: null, ext: m.ext }); }
     } else {
       // SD/SMI/Asset/画像: 対象ファイルだけ getFile して size を確定する (件数は少ない)
       const total = matched.length;
       for (let i = 0; i < total; i++) {
-        if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true }; }
+        if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true, folderName: "" }; }
         const m = matched[i];
         try {
           const f = await m.handle.getFile();
-          entries.push({ file: f, handle: m.handle, name: m.name, path: m.path, rel: m.rel, size: f.size, ext: m.ext });
+          const p = namePrefix + m.rel;
+          entries.push({ file: f, handle: m.handle, name: m.name, path: p, rel: p, size: f.size, ext: m.ext });
         } catch (ex) { /* 読めないファイルはスキップ */ }
         if (i % 32 === 0 || i === total - 1) busy(pickText, { note, sub: fmtCount(i + 1) + " / " + fmtCount(total) + " 件", onCancel: cancelWalk });
       }
-      if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true }; }
+      if (st.cancelled) { busyHide(); picking = false; return { entries: [], cancelled: true, folderName: "" }; }
     }
     picking = false;
-    return { entries, cancelled: false };
+    return { entries, cancelled: false, folderName };
   }
 
   function pickFolder(opts) {

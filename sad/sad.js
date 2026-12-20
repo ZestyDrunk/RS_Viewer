@@ -37,7 +37,7 @@
     entries: [], cards: [], filtered: [], filter: "all", query: "", page: 1, pageSize: 48,
     store: new RS.BufferStore(384 * 1024 * 1024), thumbs: null, busy: false, nextId: 1,
     view: { display: loadDisplay(), bg: "checker", hints: loadHints(), speed: loadSpeed() },
-    attachments: [], attachFileId: null, attachPt: false, attachInfo: null,
+    attachments: [], attachFileId: null, attachPt: false, attachInfo: null, attachReeval: false,
     plts: [], nextPltId: 1, // 外部パレット (.plt) ライブラリ
     catalogMode: "files", activeFileId: null, filesPage: 1, filesQuery: "", showEmptyAnms: false, filteredFiles: [],
     parseRun: null, chipSig: "", fileShown: null,
@@ -45,11 +45,14 @@
   };
   let parseSeq = 0;
   let pickToken = null; // フォルダー選別中〜解析開始前の「中止」用トークン
+  let folderQueue = []; // 複数フォルダ読み込み: [{ name, entries }]
+  let queueBusy = false;
   const els = {};
   let stageCanvas, stageCtx, stageCheckerCanvas = null, dragState = null;
 
   function init() {
-    ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolder", "progressCard", "progressLabel", "progressSub", "progressFill",
+    ["pageHead", "dropSection", "dropzone", "btnPick", "btnPickFolder", "btnPickFolders", "progressCard", "progressLabel", "progressSub", "progressFill",
+     "folderQueuePanel", "folderQueueSub", "folderQueueList", "folderQueueHint", "btnQueueAdd", "btnQueueLoad", "btnQueueCancel",
      "catalogSection", "summaryStats", "btnAdd", "btnAddFolder", "btnAddPlt", "btnClear", "searchInput", "formatChips", "pageSizeSelect",
      "parseStatus", "parseLabel", "parseSub", "parseFill",
      "fileBar", "btnBackToFiles", "fileBarBadges", "fileBarName", "fileBarSub", "btnEmptyAnms", "filterBar",
@@ -65,6 +68,10 @@
 
     els.btnPick.addEventListener("click", () => pick(false));
     els.btnPickFolder.addEventListener("click", () => pick(true));
+    els.btnPickFolders.addEventListener("click", () => startMultiFolderPick());
+    els.btnQueueAdd.addEventListener("click", () => addFolderToQueue());
+    els.btnQueueLoad.addEventListener("click", () => loadFolderQueue());
+    els.btnQueueCancel.addEventListener("click", () => { if (queueBusy) return; folderQueue = []; renderFolderQueue(); });
     els.btnAdd.addEventListener("click", () => pick(false));
     els.btnAddFolder.addEventListener("click", () => pick(true));
     els.btnAddPlt.addEventListener("click", pickPlt);
@@ -195,6 +202,82 @@
       if (res.cancelled) return;
       loadEntries(res.entries, true);
     });
+  }
+
+  // ---- 複数フォルダをまとめて読み込む (ダイアログは1回に1フォルダしか選べないため順に追加する) ----------
+  // フォルダー名はパス先頭に付く (cosbody/xx.sad, cosequipment/yy.sad) ので .plt の同フォルダー対応や
+  // 衣装パーツ自動選択のフォルダ優先順がそのまま効く。案内はフォルダー名が一致したときだけ出す。
+  function queueHintText() {
+    const names = new Set(folderQueue.map(f => (f.name || "").toLowerCase()));
+    const hasBody = names.has("cosbody"), hasEq = names.has("cosequipment");
+    if (hasBody && hasEq) return "cosbody（衣装本体）と cosequipment（装備パーツ）をまとめて読み込みます。";
+    if (hasBody) return "ヒント: cosbody は衣装本体用です。武器・翼・攻撃エフェクトなどは cosequipment に分かれている場合が多いので、必要なら「＋ フォルダーを追加」で cosequipment も追加してください。";
+    if (hasEq) return "ヒント: cosequipment は武器・盾・翼・攻撃エフェクトなどの装備パーツ用です。衣装本体は cosbody に分かれている場合が多いです。";
+    return "";
+  }
+  function renderFolderQueue() {
+    const panel = els.folderQueuePanel;
+    if (!folderQueue.length) {
+      panel.classList.add("rs-hidden");
+      els.dropzone.classList.remove("rs-hidden");
+      return;
+    }
+    els.dropzone.classList.add("rs-hidden");
+    panel.classList.remove("rs-hidden");
+    const total = folderQueue.reduce((n, f) => n + f.entries.length, 0);
+    els.folderQueueSub.textContent = folderQueue.length + " フォルダー / 対象 " + fmtInt(total) + " ファイル";
+    clear(els.folderQueueList);
+    folderQueue.forEach((f, i) => {
+      const rm = el("button", { class: "rs-btn is-sm", type: "button", text: "削除" });
+      rm.disabled = queueBusy;
+      rm.addEventListener("click", () => { if (queueBusy) return; folderQueue.splice(i, 1); renderFolderQueue(); });
+      els.folderQueueList.appendChild(el("div", { class: "rs-queue-row" },
+        el("span", { class: "rs-queue-num", text: String(i + 1) }),
+        el("span", { class: "rs-queue-name", text: f.name || "フォルダー", attrs: { title: f.name || "" } }),
+        el("span", { class: "rs-queue-count", text: fmtInt(f.entries.length) + " ファイル" }),
+        rm));
+    });
+    const hint = queueHintText();
+    els.folderQueueHint.textContent = hint;
+    els.folderQueueHint.hidden = !hint;
+    els.btnQueueAdd.disabled = queueBusy;
+    els.btnQueueCancel.disabled = queueBusy;
+    els.btnQueueLoad.disabled = queueBusy || total === 0;
+    els.btnQueueLoad.textContent = "読み込む（" + fmtInt(total) + " ファイル）";
+  }
+  async function addFolderToQueue() {
+    if (state.busy || RS.UI.isPicking() || queueBusy) { RS.UI.toast("読み込み中です"); return; }
+    queueBusy = true;
+    renderFolderQueue();
+    try {
+      const res = await RS.UI.pickFolder({ id: "rs_sad_folder", exts: ["sad", "sad1", "sad2", "plt", "dat"], lazySize: true, prefixName: true });
+      if (!res.cancelled) {
+        if (!res.entries.length) RS.UI.toast("対象ファイルが見つかりませんでした");
+        else folderQueue.push({ name: res.folderName || "", entries: res.entries });
+      }
+    } catch (ex) {
+      RS.UI.toast("読み込めません: " + (ex.message || ex), "error");
+    } finally {
+      RS.UI.busyHide(); // 一時リスト表示中は busy バーを閉じる (単一フォルダーは直後の loadEntries が閉じる)
+      queueBusy = false;
+    }
+    renderFolderQueue();
+  }
+  function startMultiFolderPick() {
+    if (state.busy || RS.UI.isPicking() || queueBusy) { RS.UI.toast("読み込み中です"); return; }
+    folderQueue = [];
+    addFolderToQueue();
+  }
+  function loadFolderQueue() {
+    if (queueBusy || !folderQueue.length) return;
+    const entries = [];
+    for (const f of folderQueue) for (const e of f.entries) entries.push(e);
+    folderQueue = [];
+    queueBusy = false;
+    els.folderQueuePanel.classList.add("rs-hidden");
+    els.dropzone.classList.remove("rs-hidden");
+    if (!entries.length) return;
+    loadEntries(entries, true);
   }
 
   // 外部パレット (.plt) だけを追加する (単体 SAD を開いた後に色を合わせる用)
@@ -410,6 +493,7 @@
     hideParseStatus();
     const palChanged = refreshPalettes();
     updateChipsLive();
+    if (state.attachFileId != null) state.attachReeval = true; // ファイルが増えたので、次のステージ表示で衣装パーツの自動選択を再評価する
     if (!state.stage && state.catalogMode === "files") {
       if (palChanged) renderFileCatalog();
       else syncFileCatalogLive();
@@ -651,7 +735,7 @@
     state.entries = []; state.cards = []; state.filtered = []; state.filteredFiles = []; state.filter = "all"; state.query = ""; state.page = 1;
     state.catalogMode = "files"; state.activeFileId = null; state.filesPage = 1; state.filesQuery = ""; state.showEmptyAnms = false;
     state.chipSig = ""; state.fileShown = null;
-    state.attachments = []; state.attachFileId = null; state.attachPt = false; state.attachInfo = null;
+    state.attachments = []; state.attachFileId = null; state.attachPt = false; state.attachInfo = null; state.attachReeval = false;
     state.plts = [];
     state.tables = { t308: RS.C4Tables.t308, t326: RS.C4Tables.t326 };
     els.searchInput.value = "";
@@ -2060,13 +2144,16 @@
     return label;
   }
   // ゲーム (resolveCostumePath) と同じく cosbody → cosequipment → equipment の順で優先
+  // パスは「cosbody/x」「Data/cosbody/x」など階層が環境で違うため、含まれるフォルダー名で判定する。
   function attachFolderRank(rel) {
-    const segs = String(rel || "").toLowerCase().split("/");
-    const dirs = segs.slice(0, -1);
-    if (!dirs.length) return 8;
-    const i = ATTACH_FOLDER_ORDER.indexOf(dirs[0]);
-    if (i < 0) return 9;
-    return dirs.length === 1 ? i : 3 + i;
+    const dirs = String(rel || "").toLowerCase().split("/").slice(0, -1);
+    if (!dirs.length) return 50; // フォルダー名なし (単一フォルダー選択で直下のファイル等) も候補に残す
+    let best = 98;
+    for (let i = 0; i < dirs.length; i++) {
+      const idx = ATTACH_FOLDER_ORDER.indexOf(dirs[i]);
+      if (idx >= 0) best = Math.min(best, idx * 10 + i);
+    }
+    return best;
   }
   function findAttachEntry(baseLower, excludeId, excludeNameLower) {
     let best = null, bestRank = 99;
@@ -2102,6 +2189,7 @@
     }
     state.attachments = parts;
     state.attachFileId = st.entry.id;
+    state.attachReeval = false;
   }
   function updateAttachCount() {
     let n = 0;
@@ -2116,6 +2204,9 @@
     if (state.attachFileId !== st.entry.id) {
       state.attachPt = false;
       applyAutoAttach(st, { keepManual: false });
+    } else if (state.attachReeval) {
+      // 同じファイルのままフォルダー追加読み込みがあった場合: 手動追加と PT 切替は維持して自動パーツだけ再評価
+      applyAutoAttach(st, { keepManual: true });
     }
     const grid = els.attachGrid;
     clear(grid);
@@ -2130,8 +2221,10 @@
         seen.add(p.name); total++;
         if (findAttachEntry(p.name, st.entry.id, curLower)) loaded++;
       }
-      grid.appendChild(el("div", { class: "rs-attach-msg", attrs: { id: "attachAutoMsg" },
-        text: "衣装データの対応表に一致するシリーズです: 関連パーツ " + loaded + " / " + total + " 件を読み込み済みから自動選択しました（未読み込みのパーツは表示できません）。" }));
+      const missing = total - loaded;
+      let msg = "衣装データの対応表に一致するシリーズです: 関連パーツ " + loaded + " / " + total + " 件を読み込み済みから自動選択しました。";
+      if (missing > 0) msg += "未読み込みの関連パーツが " + missing + " 件あります（衣装本体は cosbody、武器・翼・攻撃エフェクトなどは cosequipment を追加読み込みすると自動選択されます）。";
+      grid.appendChild(el("div", { class: "rs-attach-msg", attrs: { id: "attachAutoMsg" }, text: msg }));
     } else {
       grid.appendChild(el("div", { class: "rs-attach-msg is-warn", attrs: { id: "attachAutoMsg" },
         text: "このファイルは自動選択の対象外です（対応表にないため推測では付けません）。必要な場合は下の手動追加から選んでください。" }));
