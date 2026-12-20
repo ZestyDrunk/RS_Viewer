@@ -165,21 +165,50 @@
 .rs-zoom-label { min-width: 52px; text-align: center; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 
 .rs-stage-controls {
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm);
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm);
 }
+/* 操作枠内の 4 ブロック (ANM / 再生・向き / 表示 / 保存): 細い縦線の代わりに薄い枠で区切る */
+.rs-ctrl-block {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 8px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
+}
+.rs-ctrl-title {
+  flex: 0 0 68px; font-size: 12px; font-weight: 800; line-height: 1.25;
+  letter-spacing: .02em; color: var(--ink-2); white-space: nowrap;
+}
+.rs-ctrl-block-body { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.rs-ctrl-cluster { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rs-ctrl-block .rs-select { height: 32px; padding: 4px 26px 4px 9px; font-size: 12.5px; }
+.rs-ctrl-block .rs-toggle { min-height: 31px; padding: 5px 10px; gap: 6px; border-radius: 8px; font-size: 12.5px; }
+.rs-ctrl-block .rs-toggle::before { width: 8px; height: 8px; }
+.rs-ctrl-block .rs-toggle:disabled,
+.rs-ctrl-block .rs-toggle:disabled[aria-pressed="true"] { opacity: 1; background: var(--surface); border-style: dashed; border-color: var(--line); color: #a1998b; }
+.rs-ctrl-block .rs-toggle:disabled::before,
+.rs-ctrl-block .rs-toggle:disabled[aria-pressed="true"]::before { background: #e4ded2; border-color: #cfc6b6; }
+.rs-ctrl-block .rs-seg { background: var(--surface); border-color: var(--line); padding: 2px; }
+.rs-ctrl-block .rs-seg-btn { min-height: 27px; padding: 3px 10px; }
+.rs-ctrl-block .rs-seg-btn.is-active,
+.rs-ctrl-block .rs-seg-btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); box-shadow: none; }
+.rs-dir-value { min-width: 40px; }
+/* 他のビューアのモーダル操作バーでも使う共通スタイル */
 .rs-ctrl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .rs-ctrl-group { display: inline-flex; align-items: center; gap: 6px; padding-right: 10px; margin-right: 0; border-right: 1px solid var(--line-soft); }
 .rs-ctrl-group:last-child { border-right: 0; padding-right: 0; }
 .rs-ctrl-label { font-size: 11.5px; font-weight: 700; color: var(--ink-3); margin-right: 2px; white-space: nowrap; }
 .rs-ctrl-value { min-width: 58px; text-align: center; font-size: 12.5px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rs-ctrl-play { min-width: 96px; }
-.rs-ctrl-tail { margin-left: auto; display: inline-flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
-.rs-ctrl-tail .rs-select { height: 34px; padding: 4px 26px 4px 9px; font-size: 12.5px; }
 .rs-ctrl-select { width: auto; min-width: 150px; max-width: 220px; }
-/* ANM 項目ナビ (ステージ操作枠の専用行) */
-.rs-anm-nav { flex-wrap: nowrap; gap: 6px; }
-.rs-anm-nav .rs-ctrl-label { margin-right: 0; flex: none; }
+/* ANM 項目ナビ (操作枠の最上段) */
+.rs-anm-nav .rs-anm-block-body { flex-wrap: wrap; gap: 6px 10px; }
+.rs-anm-nav-main { display: flex; flex: 1 1 420px; min-width: 0; align-items: center; gap: 4px; }
+.rs-anm-move { flex: none; gap: 6px; }
+.rs-anm-scroll {
+  flex: none; width: 28px; min-height: 28px; padding: 0;
+  border-color: transparent; background: transparent; box-shadow: none; color: var(--ink-3);
+}
+.rs-anm-scroll:hover { background: var(--surface); border-color: var(--line); color: var(--ink); }
+.rs-anm-scroll:disabled { opacity: .35; }
 .rs-anm-strip {
   flex: 1 1 0; min-width: 0; display: flex; flex-wrap: nowrap; gap: 6px;
   overflow-x: auto; overflow-y: hidden; padding: 2px 2px 4px; scrollbar-width: thin;
@@ -199,7 +228,6 @@
 .rs-anm-btn.is-active.is-empty .rs-anm-btn-name { opacity: .85; }
 .rs-anm-btn-idx { flex: none; font-variant-numeric: tabular-nums; opacity: .72; font-size: 11px; }
 .rs-anm-btn-name { overflow: hidden; text-overflow: ellipsis; }
-.rs-anm-scroll { flex: none; }
 .rs-dir-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .rs-dir-pill {
   min-width: 32px; height: 30px; padding: 0 8px; border-radius: 8px;
@@ -359,6 +387,13 @@
   .rs-stage-canvas-wrap { height: clamp(280px, 48vh, 480px); }
   .rs-stage-overlay { font-size: 10.5px; max-width: 70%; }
   .rs-ctrl-group { border-right: 0; padding-right: 0; }
+  .rs-stage-controls { padding: 8px; gap: 6px; }
+  .rs-ctrl-block { flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; padding: 8px 10px; }
+  .rs-ctrl-title { flex-basis: 100%; }
+  .rs-ctrl-block-body { flex-basis: 100%; }
+  .rs-anm-nav-main { flex-basis: 100%; }
+  .rs-anm-move { flex-wrap: wrap; }
+  .rs-save-note { margin-left: 0; }
   .rs-info-grid { grid-template-columns: 1fr; }
   .rs-summary-actions { width: 100%; }
   .rs-viewer-stage { height: clamp(250px, 44vh, 420px); }

@@ -156,63 +156,74 @@
       </div>
 
       <div class="rs-stage-controls">
-        <div class="rs-ctrl-row rs-anm-nav" id="anmNavRow" hidden>
-          <span class="rs-ctrl-label">項目</span>
-          <button class="rs-btn is-sm rs-anm-scroll" id="btnAnmPrev" type="button" aria-label="前の ANM へスクロール">◀</button>
-          <div class="rs-anm-strip" id="anmNavStrip" role="group" aria-label="ANM 項目"></div>
-          <button class="rs-btn is-sm rs-anm-scroll" id="btnAnmNext" type="button" aria-label="次の ANM へスクロール">▶</button>
-        </div>
-        <div class="rs-ctrl-row">
-          <div class="rs-ctrl-group">
-            <button class="rs-btn is-sm" id="btnPrevItem" type="button">◀ 前の項目</button>
-            <button class="rs-btn is-sm" id="btnNextItem" type="button">次の項目 ▶</button>
-          </div>
-          <div class="rs-ctrl-group">
-            <button class="rs-btn is-primary is-sm rs-ctrl-play" id="btnPlay" type="button">▶ 再生</button>
-            <button class="rs-btn is-sm" id="btnPrevFrame" type="button">◀ フレーム</button>
-            <span class="rs-ctrl-value" id="framePos">0 / 0</span>
-            <button class="rs-btn is-sm" id="btnNextFrame" type="button">フレーム ▶</button>
-          </div>
-          <div class="rs-ctrl-group" id="dirGroup" hidden>
-            <span class="rs-ctrl-label">方向</span>
-            <button class="rs-btn is-sm" id="btnPrevDir" type="button" aria-label="前の方向">◀</button>
-            <span class="rs-ctrl-value" id="dirPos" style="min-width:44px">0 / 1</span>
-            <button class="rs-btn is-sm" id="btnNextDir" type="button" aria-label="次の方向">▶</button>
-            <div class="rs-dir-pills" id="dirPills"></div>
+        <div class="rs-ctrl-block rs-anm-nav" id="anmNavRow" hidden>
+          <span class="rs-ctrl-title">ANM</span>
+          <div class="rs-ctrl-block-body rs-anm-block-body">
+            <div class="rs-anm-nav-main">
+              <button class="rs-btn is-sm rs-anm-scroll" id="btnAnmPrev" type="button" aria-label="前の ANM へスクロール">◀</button>
+              <div class="rs-anm-strip" id="anmNavStrip" role="group" aria-label="ANM 項目"></div>
+              <button class="rs-btn is-sm rs-anm-scroll" id="btnAnmNext" type="button" aria-label="次の ANM へスクロール">▶</button>
+            </div>
+            <div class="rs-ctrl-cluster rs-anm-move">
+              <button class="rs-btn is-sm" id="btnPrevItem" type="button">◀ 前のANM</button>
+              <button class="rs-btn is-sm" id="btnNextItem" type="button">次のANM ▶</button>
+            </div>
           </div>
         </div>
-        <div class="rs-ctrl-row">
-          <div class="rs-toggles" id="layerToggles"></div>
-          <div class="rs-ctrl-tail">
-            <div class="rs-ctrl-group" id="speedGroup">
-              <span class="rs-ctrl-label" title="再生速度（全 ANM 共通・データの FPS に対する倍率）">速度</span>
+        <div class="rs-ctrl-block" id="playBlock">
+          <span class="rs-ctrl-title">再生・向き</span>
+          <div class="rs-ctrl-block-body">
+            <div class="rs-ctrl-cluster">
+              <button class="rs-btn is-primary is-sm rs-ctrl-play" id="btnPlay" type="button">▶ 再生</button>
+              <button class="rs-btn is-sm" id="btnPrevFrame" type="button">◀ フレーム</button>
+              <span class="rs-ctrl-value" id="framePos">0 / 0</span>
+              <button class="rs-btn is-sm" id="btnNextFrame" type="button">フレーム ▶</button>
+            </div>
+            <div class="rs-ctrl-cluster" id="speedGroup">
+              <span class="rs-ctrl-label" title="再生速度（全 ANM 共通・データの FPS に対する倍率）">再生速度</span>
               <div class="rs-seg" id="speedSeg" role="group" aria-label="再生速度">
                 <button class="rs-seg-btn is-active" id="btnSpeed1" type="button" aria-pressed="true" title="データの FPS どおりに再生">通常</button>
                 <button class="rs-seg-btn" id="btnSpeedHalf" type="button" aria-pressed="false" title="半分の速さで再生（実効 FPS が半分）">×0.5</button>
               </div>
             </div>
-            <div class="rs-ctrl-group" id="palGroup" hidden>
-              <label class="rs-ctrl-label" for="palSelect">パレット</label>
-              <button class="rs-btn is-sm" id="btnPalPrev" type="button" aria-label="前のパレット">◀</button>
-              <select class="rs-select rs-ctrl-select" id="palSelect" aria-label="パレット"></select>
-              <button class="rs-btn is-sm" id="btnPalNext" type="button" aria-label="次のパレット">▶</button>
+            <div class="rs-ctrl-cluster" id="dirGroup" hidden>
+              <span class="rs-ctrl-label">方向</span>
+              <span class="rs-ctrl-value rs-dir-value" id="dirPos">0 / 1</span>
+              <div class="rs-dir-pills" id="dirPills"></div>
             </div>
-            <div class="rs-ctrl-group">
+          </div>
+        </div>
+        <div class="rs-ctrl-block" id="displayBlock">
+          <span class="rs-ctrl-title">表示</span>
+          <div class="rs-ctrl-block-body">
+            <div class="rs-ctrl-cluster">
+              <span class="rs-ctrl-label">レイヤー</span>
+              <div class="rs-toggles" id="layerToggles"></div>
+            </div>
+            <div class="rs-ctrl-cluster" id="bgGroup">
               <label class="rs-ctrl-label" for="bgSelect">背景</label>
               <select class="rs-select" id="bgSelect" aria-label="背景">
                 <option value="checker">チェッカー</option><option value="white">白</option><option value="light">グレー</option><option value="dark">ダーク</option>
               </select>
             </div>
+            <div class="rs-ctrl-cluster" id="palGroup" hidden>
+              <label class="rs-ctrl-label" for="palSelect">パレット</label>
+              <button class="rs-btn is-sm" id="btnPalPrev" type="button" aria-label="前のパレット">◀</button>
+              <select class="rs-select rs-ctrl-select" id="palSelect" aria-label="パレット"></select>
+              <button class="rs-btn is-sm" id="btnPalNext" type="button" aria-label="次のパレット">▶</button>
+            </div>
           </div>
         </div>
-        <div class="rs-ctrl-row rs-save-row" id="saveRow">
-          <div class="rs-ctrl-group">
-            <span class="rs-ctrl-label">保存</span>
-            <button class="rs-btn is-sm" id="btnSavePng" type="button" disabled>PNG保存</button>
-            <button class="rs-btn is-sm" id="btnSaveZip" type="button" disabled>全フレームPNG</button>
-            <button class="rs-btn is-sm" id="btnSaveGif" type="button" disabled>GIF保存</button>
+        <div class="rs-ctrl-block rs-save-row" id="saveRow">
+          <span class="rs-ctrl-title">保存</span>
+          <div class="rs-ctrl-block-body">
+            <div class="rs-ctrl-cluster">
+              <button class="rs-btn is-sm" id="btnSavePng" type="button" disabled>PNG保存</button>
+              <button class="rs-btn is-sm" id="btnSaveZip" type="button" disabled>全フレームPNG（ZIP）</button>
+              <button class="rs-btn is-sm" id="btnSaveGif" type="button" disabled>GIF保存</button>
+            </div>
+            <span class="rs-save-note">原寸 1:1・全フレーム共通・透明背景が既定</span>
           </div>
-          <span class="rs-save-note">原寸 1:1・全フレーム共通・透明背景が既定</span>
         </div>
       </div>
 

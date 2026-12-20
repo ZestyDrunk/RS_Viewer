@@ -62,7 +62,7 @@
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
      "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
      "anmNavRow", "btnAnmPrev", "btnAnmNext", "anmNavStrip",
-     "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "btnPrevDir", "dirPos", "btnNextDir", "dirPills",
+     "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "dirPos", "dirPills",
      "layerToggles", "speedGroup", "speedSeg", "btnSpeed1", "btnSpeedHalf", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
      "btnAutoAttach", "btnClearAttach", "saveRow", "btnSavePng", "btnSaveZip", "btnSaveGif"].forEach(id => { els[id] = $(id); });
     stageCanvas = els.stageCanvas; stageCtx = stageCanvas.getContext("2d");
@@ -124,8 +124,6 @@
     els.btnPlay.addEventListener("click", togglePlay);
     els.btnPrevFrame.addEventListener("click", () => stepFrame(-1));
     els.btnNextFrame.addEventListener("click", () => stepFrame(1));
-    els.btnPrevDir.addEventListener("click", () => stepDir(-1));
-    els.btnNextDir.addEventListener("click", () => stepDir(1));
     els.btnZoomOut.addEventListener("click", () => zoomStep(-1));
     els.btnZoomIn.addEventListener("click", () => zoomStep(1));
     els.btnZoomFit.addEventListener("click", () => fitStage());
@@ -1372,7 +1370,7 @@
     if (i < 0) return;
     const next = valid[i + delta];
     if (!next) return;
-    // 向き (preferredDir)・再生状態・拡大率/表示位置を次の項目へ引き継ぐ
+    // 向き (preferredDir)・再生状態・拡大率/表示位置を次の ANM へ引き継ぐ
     openStage(state.filtered.indexOf(next), { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay), zoom: st.zoom, panX: st.panX, panY: st.panY } });
   }
 
@@ -1392,7 +1390,7 @@
   }
 
   // ---- ANM 項目ナビ (操作枠の専用行): そのファイルの ANM をボタンで直接選ぶ ----------------------
-  // 対象は 前の項目/次の項目 と同じ並び (validCards = そのファイルの非空 ANM)。
+  // 対象は 前のANM/次のANM と同じ並び (validCards = そのファイルの非空 ANM)。
   // 同じ並びのまま項目を移動したときはボタンを作り直さず、横スクロール位置も保つ。
   function buildAnmNav(st) {
     const row = els.anmNavRow, strip = els.anmNavStrip, valid = validCards();
@@ -2065,16 +2063,6 @@
     const a = currentAnm(st); if (!a || a.frameCount <= 1) return;
     st.frame = (st.frame + delta + a.frameCount) % a.frameCount;
     await applyStageChange(st, { fit: false });
-  }
-
-  async function stepDir(delta) {
-    const st = state.stage; if (!st) return;
-    const a = currentAnm(st); if (!a || a.directCount <= 1) return;
-    const dc = a.directCount;
-    st.dir = ((st.dir + delta) % dc + dc) % dc;
-    state.preferredDir = st.dir;
-    st.frame = 0;
-    await applyStageChange(st, { fit: false, rebuildFilm: true });
   }
 
   // ---- 再生速度 (全 ANM 共通): 通常 (1) / ×0.5 (0.5) -----------------------------------------
