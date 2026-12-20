@@ -41,16 +41,18 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l4 3-4 3M13 15h4"/></svg>
       </div>
       <div class="rs-drop-title">SAD ファイルをドロップ</div>
-      <div class="rs-drop-desc">.sad / .sad1 / .sad2（と外部パレット .plt）をまとめて、またはフォルダーごとドロップできます。<br>形式は中身の先頭ヘッダで自動判定します。複数のフォルダーは「複数フォルダを読み込む」で順に追加できます。エクスプローラーで複数フォルダーをまとめて選択してこの画面へドラッグ＆ドロップしても読み込めます。</div>
+      <div class="rs-drop-desc">.sad / .sad1 / .sad2（と外部パレット .plt）をまとめて、またはフォルダーごとドロップできます。<br>形式は中身の先頭ヘッダで自動判定します。複数のフォルダーは「複数フォルダを読み込む」で順に追加できます。<br>エクスプローラーで複数フォルダーをまとめて選択してこの画面へドラッグ＆ドロップしても読み込めます。</div>
       <div class="rs-drop-actions">
         <button class="rs-btn is-primary is-lg" id="btnPick" type="button">SAD ファイルを開く</button>
         <button class="rs-btn is-lg" id="btnPickFolders" type="button">複数フォルダを読み込む</button>
       </div>
       <div class="rs-drop-example" id="dropExample">
-        <div class="rs-drop-example-title">例: フォルダーはセットで読み込みます</div>
+        <div class="rs-drop-example-title">例: 見たいものによって読み込むフォルダーが違います</div>
         <div class="rs-drop-example-list">
-          <div><span class="rs-drop-example-k">衣装セット</span><code class="rs-code">Data\cosbody</code>（衣装本体）＋ <code class="rs-code">Data\cosequipment</code>（装備・羽・攻撃エフェクト）</div>
-          <div><span class="rs-drop-example-k">ヒーローセット</span><code class="rs-code">Data\Heros</code>（ヒーロー本体）＋ <code class="rs-code">Data\Equipment</code>（装備・翼）</div>
+          <div><span class="rs-drop-example-k">衣装だけ見る</span><code class="rs-code">Data\cosbody</code> だけでOK</div>
+          <div><span class="rs-drop-example-k">武器・羽・攻撃エフェクトも見る</span><code class="rs-code">Data\cosequipment</code> も追加で読み込む</div>
+          <div><span class="rs-drop-example-k">ヒーロー本体だけ見る</span><code class="rs-code">Data\Heros</code> だけでOK</div>
+          <div><span class="rs-drop-example-k">ヒーローの羽・装備も見る</span><code class="rs-code">Data\Equipment</code> も追加で読み込む</div>
         </div>
         <div class="rs-drop-example-note">※ Fallen Angel 系の一部衣装は、基本翼が <code class="rs-code">Data\Equipment</code> にあります。</div>
         <div class="rs-drop-example-small">※ パスは一例です。サーバーやデータ環境によっては異なる場合があります。</div>
