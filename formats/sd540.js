@@ -1,5 +1,5 @@
 /*
-  RS_Viewer — SD (.sd 旧540系スプライトバンク) パーサ
+  RS_Viewer — SD (.sd スプライトバンク: 8bpp パレット / 16bpp RGB555 + alpha 層 / 影 / 輪郭) パーサ
     ヘッダ 64B: Size / Reg[40] ("하늘 스프라이트 데이터" + optional " 2") /
       maxW,H,shadowW,H (0x2C..) / buffer[2] (0x34; bit0 = 16bpp alpha 層) /
       BPP (0x36; 16 か 1 を 16bpp 扱い) / ImageCount (0x38) / Alpha (0x3A) /
@@ -160,12 +160,12 @@ RS.Formats.Sd540 = (() => {
       size: (entry && entry.size) || len,
       path: (entry && entry.path) || "",
       format: {
-        kind: "SD", label: "SD (旧540系スプライトバンク)",
-        source: "色々なデータ環境の .sd スプライトバンク（Interface / event 等）",
+        kind: "SD", label: "SD スプライトバンク（8bpp / 16bpp）",
+        source: "色々なデータ環境の .sd スプライトバンク（Interface / Misc / event 等）",
         detail,
         extensionNote: "",
         version: null, rawVersion: null, encVersion: null,
-        sections, layout: "SD (旧540系)"
+        sections, layout: "SD"
       },
       header: { magic: 0, imageDataOffset: bodyBase, tailOffset: p, seedBase: 0, versionFlags: 0, rawVersion: 0, seedModifier: 0, anmInfoSize: 0, version: 0 },
       info, animations, palette,
