@@ -508,6 +508,8 @@
     RS.UI.toast(run.ok + " ファイル / " + fmtInt(run.cards) + " ANM を追加" +
       (pltRes.added ? "・外部 .plt " + pltRes.added + " 件" + (pltApplied ? "（適用 " + pltApplied + " ファイル）" : "") : "") +
       (run.err ? "（失敗 " + run.err + " ファイル）" : ""), run.err ? "info" : "success");
+    // 読み込み結果が SAD 1 ファイルだけなら、選択の意味がないので詳細ステージを直接開く。
+    if (!state.stage && state.entries.length === 1 && state.entries[0].model) openFileStage(state.entries[0].id);
   }
 
   // 解析開始前 (.plt 読み込み中) の「中止」: 実行をキャンセルし、追加しかけた .plt / テーブルを元に戻す
