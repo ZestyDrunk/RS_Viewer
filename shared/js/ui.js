@@ -247,6 +247,8 @@ RS.UI = (() => {
   window.addEventListener("popstate", () => {
     if (!openModals.length) return;
     const top = openModals[openModals.length - 1];
+    // 履歴を積まないモーダル (ページ離脱ガード等) は popstate で閉じない
+    if (!top.historyPushed) return;
     top.close({ fromHistory: true });
   });
   function openModal(opts) {
@@ -283,8 +285,11 @@ RS.UI = (() => {
     document.body.appendChild(backdrop);
     document.body.classList.add("rs-modal-open");
     openModals.push(ctrl);
-    try { history.pushState({ rsModal: ctrl.id }, ""); ctrl.historyPushed = true; }
-    catch (e) { ctrl.historyPushed = false; }
+    // pushHistory: false のモーダルは履歴を増やさない (戻る操作をページ側で処理する)
+    if (o.pushHistory !== false) {
+      try { history.pushState({ rsModal: ctrl.id }, ""); ctrl.historyPushed = true; }
+      catch (e) { ctrl.historyPushed = false; }
+    }
     return ctrl;
   }
 

@@ -51,6 +51,7 @@
     // ブラウザ / マウスの「戻る」でページを離れず、詳細ステージを閉じて一覧へ戻る
     window.addEventListener("popstate", onHistoryPop);
     try { history.replaceState({ rsView: "assetCatalog" }, ""); } catch (e) { /* 履歴が使えない環境では無視 */ }
+    RS.LeaveGuard.init({ isActive: () => state.files.size > 0 || state.busy });
     els.btnZoomOut.addEventListener("click", () => { if (state.vp) state.vp.zoomStep(-1); });
     els.btnZoomIn.addEventListener("click", () => { if (state.vp) state.vp.zoomStep(1); });
     els.btnFit.addEventListener("click", () => { if (state.vp) state.vp.fit(); });
@@ -109,6 +110,7 @@
     if (!list.length) { RS.UI.busyHide(); RS.UI.toast(strict ? ".asset ファイルが見つかりません" : "読み込めるファイルがありません"); return; }
 
     state.busy = true;
+    RS.LeaveGuard.sync();
     els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
     RS.UI.busyHide();
     let ok = 0, err = 0;
@@ -153,6 +155,7 @@
     }
     els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
     state.busy = false;
+    RS.LeaveGuard.sync();
     rebuildIndex();
     RS.UI.toast(ok + " ファイルを読み込みました" + (err ? "（エラー " + err + " 件）" : ""), err ? "info" : "success");
   }
@@ -169,6 +172,7 @@
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
     clear(els.grid); clear(els.categoryChips);
+    RS.LeaveGuard.sync();
     RS.UI.toast("一覧をクリアしました");
   }
 

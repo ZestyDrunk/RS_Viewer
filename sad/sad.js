@@ -109,6 +109,7 @@
     // ブラウザ / マウスの「戻る」でページを離れず、詳細ステージを閉じて一覧へ戻る
     window.addEventListener("popstate", onHistoryPop);
     try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* file:// 等で履歴が使えない場合は無視 */ }
+    RS.LeaveGuard.init({ isActive: () => state.entries.length > 0 || state.plts.length > 0 || state.busy || !!state.parseRun });
     els.btnPrevItem.addEventListener("click", () => stepItem(-1));
     els.btnNextItem.addEventListener("click", () => stepItem(1));
     // ANM 項目行: ボタンクリックで直接移動、◀ ▶ で横スクロール
@@ -393,6 +394,7 @@
       state.busy = true;
       state.parseRun = run;
       run.pltStart = state.plts.length;
+      RS.LeaveGuard.sync();
       const showBar = pltEntries.length >= 8; // 少件数では進捗バーは出さず件数表示のみ
       const pltOpts = (done, total) => showBar ? { ratio: total ? done / total : 1, sub: fmtInt(done) + " / " + fmtInt(total) } : { sub: fmtInt(done) + " / " + fmtInt(total) };
       const onCancel = () => abortLoading(run);
@@ -404,6 +406,7 @@
       state.parseRun = null;
       state.busy = false;
       RS.UI.busyHide();
+      RS.LeaveGuard.sync();
       if (pltRes.failed && pltRes.firstError) RS.UI.toast("一部の .plt を読み込めません: " + pltRes.firstError, "error", 3600);
     }
     if (!list.length) {
@@ -427,6 +430,7 @@
     state.busy = true;
     state.parseRun = run;
     pickToken = null;
+    RS.LeaveGuard.sync();
     RS.UI.busyHide(); // ここからは一覧内の解析中表示 (parseStatus) に切り替える
     els.progressCard.classList.remove("rs-hidden"); els.dropzone.classList.add("rs-hidden");
     // 解析開始と同時に一覧 (空または既存) へ切り替え、解析中表示を出す
@@ -495,6 +499,7 @@
     // 完了: パレット対応を最終確定して仕上げ
     state.parseRun = null;
     state.busy = false;
+    RS.LeaveGuard.sync();
     els.progressCard.classList.add("rs-hidden"); els.progressFill.style.width = "0%";
     hideParseStatus();
     const palChanged = refreshPalettes();
@@ -524,6 +529,7 @@
     state.busy = false;
     pickToken = null;
     RS.UI.busyHide();
+    RS.LeaveGuard.sync();
     RS.UI.toast("読み込みを中止しました", "info", 2400);
   }
 
@@ -715,6 +721,7 @@
 
   // .plt 追加後などに、表示中の一覧 / ステージへ反映する
   function afterPaletteRefresh() {
+    RS.LeaveGuard.sync();
     rebuildChips();
     const st = state.stage;
     if (st) {
@@ -753,7 +760,12 @@
     els.bodyFilter.hidden = true; els.jobSelect.replaceChildren(); els.jobSelect.dataset.sig = ""; els.bodyTagStats.textContent = "";
     clear(els.grid); clear(els.formatChips); clear(els.seriesChips); clear(els.summaryStats);
     els.resultInfo.replaceChildren();
-    try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* ignore */ }
+    // ガード用の履歴エントリがある場合は、無効化時にガード側が 1 つ戻って外す
+    // (ここで replaceState するとガードの目印が消えるため、未使用時のみ状態を戻す)
+    if (!(window.RS && RS.LeaveGuard && RS.LeaveGuard.isArmed())) {
+      try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* ignore */ }
+    }
+    RS.LeaveGuard.sync();
     RS.UI.toast(wasParsing ? "解析を中止して一覧をクリアしました" : "一覧をクリアしました");
   }
 

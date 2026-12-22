@@ -24,6 +24,7 @@
     els.searchInput.addEventListener("input", debounce(() => { state.query = els.searchInput.value; state.page = 1; applyFilter(); }, 140));
     els.pageSizeSelect.addEventListener("change", () => { state.pageSize = parseInt(els.pageSizeSelect.value, 10) || 120; state.page = 1; renderCatalog(); });
     RS.UI.wireDrop(els.dropzone, handleDrop);
+    RS.LeaveGuard.init({ isActive: () => state.entries.length > 0 || state.busy });
 
     RS.Handoff.purgeOld();
     RS.Handoff.takeFromLocation().then(value => {
@@ -68,6 +69,7 @@
 
     if (!state.entries.length) { state.activeFile = "all"; state.query = ""; els.searchInput.value = ""; }
     state.busy = true;
+    RS.LeaveGuard.sync();
     showProgress(true);
     RS.UI.busyHide();
     let ok = 0, err = 0, added = 0;
@@ -94,6 +96,7 @@
     setProgress(1, "完了", "");
     showProgress(false);
     state.busy = false;
+    RS.LeaveGuard.sync();
     rebuildChips();
     if (added || !state.entries.some(e => e.model)) { /* keep filter */ }
     applyFilter();
@@ -118,6 +121,7 @@
     els.searchInput.value = "";
     els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
     clear(els.grid); clear(els.fileChips);
+    RS.LeaveGuard.sync();
     RS.UI.toast("一覧をクリアしました");
   }
 

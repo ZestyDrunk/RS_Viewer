@@ -28,6 +28,7 @@
       btn.addEventListener("click", () => setBrightness(parseFloat(btn.dataset.bright) || 1));
     });
     RS.UI.wireDrop(els.dropzone, dt => handleDrop(dt));
+    RS.LeaveGuard.init({ isActive: () => state.entries.length > 0 || state.busy });
 
     RS.Handoff.purgeOld();
     RS.Handoff.takeFromLocation().then(value => {
@@ -71,6 +72,7 @@
     if (!list.length) { RS.UI.busyHide(); RS.UI.toast(strict ? "対応画像 (.tga/.png/.jpg/.gif/.bmp/.webp) が見つかりません" : "読み込めるファイルがありません"); return; }
 
     state.busy = true;
+    RS.LeaveGuard.sync();
     showProgress(true);
     RS.UI.busyHide();
     let ok = 0, err = 0;
@@ -96,6 +98,7 @@
     setProgress(1, "完了", "");
     showProgress(false);
     state.busy = false;
+    RS.LeaveGuard.sync();
     rebuildChips();
     applyFilter();
     RS.UI.toast(ok + " 件の画像を追加しました" + (err ? "（エラー " + err + " 件）" : ""), err ? "info" : "success");
@@ -119,6 +122,7 @@
     els.dropSection.hidden = false;
     els.dropzone.classList.remove("rs-hidden");
     clear(els.grid);
+    RS.LeaveGuard.sync();
     RS.UI.toast("一覧をクリアしました");
   }
 

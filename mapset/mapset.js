@@ -75,6 +75,7 @@
     els.btnNextFrame.addEventListener("click", () => stepFrame(1));
 
     RS.UI.wireDrop(els.dropzone, handleDrop);
+    RS.LeaveGuard.init({ isActive: () => state.entries.length > 0 || state.busy });
     RS.Handoff.purgeOld();
     RS.Handoff.takeFromLocation().then(value => {
       if (!value || !value.files || !value.files.length) return;
@@ -232,6 +233,7 @@
     if (!list.length) { RS.UI.busyHide(); RS.UI.toast("追加できる MapSet 素材がありません", "info"); return; }
 
     state.busy = true;
+    RS.LeaveGuard.sync();
     RS.UI.busyHide();
     const mprs = list.filter(e => e.ext === "mpr");
     if (mprs.length) RS.UI.busy("MapSet 素材を確認中です…", { sub: "0 / " + mprs.length + " ファイル" });
@@ -248,9 +250,10 @@
       }
     }
     const added = list.filter(e => !e.error);
-    if (!added.length) { state.busy = false; RS.UI.busyHide(); RS.UI.toast("読み込める MapSet 素材がありません", "info"); return; }
+    if (!added.length) { state.busy = false; RS.LeaveGuard.sync(); RS.UI.busyHide(); RS.UI.toast("読み込める MapSet 素材がありません", "info"); return; }
     for (const e of added) state.entries.push(e);
     state.busy = false;
+    RS.LeaveGuard.sync();
     RS.UI.busyHide();
 
     els.dropSection.hidden = true; els.dropzone.classList.add("rs-hidden");
@@ -350,6 +353,7 @@
     els.previewName.textContent = "素材を選択してください";
     els.frameGroup.hidden = true; els.zoomLabel.textContent = "100%";
     els.summaryStats.replaceChildren();
+    RS.LeaveGuard.sync();
     RS.UI.toast("一覧をクリアしました");
   }
 
