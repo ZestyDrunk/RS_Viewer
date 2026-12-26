@@ -1417,6 +1417,21 @@
     setBtn(els.stageFileNext, idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null, "次のSAD", "末尾です");
   }
 
+  function targetAnmIndexFor(entry, desired) {
+    const list = stageCardsFor(entry);
+    if (!list.length) return null;
+    const want = Number(desired);
+    if (!Number.isFinite(want)) return list[0].anmIndex;
+    const exact = list.find(c => c.anmIndex === want);
+    if (exact) return exact.anmIndex;
+    let best = list[0], bestD = Math.abs(list[0].anmIndex - want);
+    for (let i = 1; i < list.length; i++) {
+      const d = Math.abs(list[i].anmIndex - want);
+      if (d < bestD) { best = list[i]; bestD = d; }
+    }
+    return best.anmIndex;
+  }
+
   function stepFile(delta) {
     const st = state.stage;
     if (!st) return;
@@ -1430,7 +1445,7 @@
       play: !!(st.playing || st.autoPlay),
       zoom: st.zoom, panX: st.panX, panY: st.panY
     };
-    openFileStage(target.entry.id, null, { keepState: keep });
+    openFileStage(target.entry.id, targetAnmIndexFor(target.entry, st.anmIndex), { keepState: keep });
   }
 
   function updateStageHeader(st) {
