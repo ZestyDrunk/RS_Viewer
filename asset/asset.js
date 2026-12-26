@@ -32,7 +32,7 @@
     thumbs: null, busy: false, savedScrollY: 0,
     texSmall: makeCache(64 * 1024 * 1024), texFull: makeCache(320 * 1024 * 1024), texPending: new Map(),
     objCache: makeCache(96 * 1024 * 1024), objPending: new Map(),
-    vp: null, stage: null
+    vp: null, stage: null, playMode: false
   };
   const els = {};
 
@@ -177,6 +177,7 @@
 
   function clearAll() {
     stopStagePlayback();
+    state.playMode = false;
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
     if (state.vp) state.vp.setContent(null);
@@ -690,6 +691,7 @@
 
   function backToCatalog() {
     stopStagePlayback();
+    state.playMode = false;
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
     setStageMsg(null, false);
@@ -857,6 +859,7 @@
         setStageMsg("この Asset 種別のプレビューは未対応です: " + st.type, true);
         renderStageInfo(st, null);
       }
+      resumeStagePlaybackIfNeeded(st);
     } catch (err) {
       if (state.stage !== st || my !== st.seq) return;
       setStageMsg("表示できません: " + (err.message || err), true);
@@ -1069,11 +1072,11 @@
     if (st.playing) { st.playing = false; setText(els.btnPlay, "▶ 再生"); }
   }
 
-  function togglePlay() {
-    const st = state.stage; if (!st) return;
+  function startStagePlayback(st) {
+    if (!st || state.stage !== st || st.playing) return;
     const total = stageTotalFrames(st);
     if (total <= 1) return;
-    if (st.playing) { stopStagePlayback(); updateFrameUI(st); return; }
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
     st.playing = true;
     updateFrameUI(st);
     const fps = st.type === "ui" ? ((st.animInfo && st.animInfo.fps) || 10) : ((st.entry.anim && st.entry.anim.frameRate) || 10);
@@ -1090,6 +1093,26 @@
       st.timer = setTimeout(tick, Math.max(10, interval - (performance.now() - start)));
     };
     st.timer = setTimeout(tick, interval);
+  }
+
+  function resumeStagePlaybackIfNeeded(st) {
+    if (!st || state.stage !== st || !state.playMode || !st.shownOnce) return;
+    if (stageTotalFrames(st) <= 1) return;
+    startStagePlayback(st);
+  }
+
+  function togglePlay() {
+    const st = state.stage; if (!st) return;
+    const total = stageTotalFrames(st);
+    if (total <= 1) return;
+    if (st.playing) {
+      stopStagePlayback();
+      state.playMode = false;
+      updateFrameUI(st);
+      return;
+    }
+    state.playMode = true;
+    startStagePlayback(st);
   }
 
   function stepStageFrame(delta) {
