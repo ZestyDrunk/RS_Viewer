@@ -60,7 +60,7 @@
      "bodyFilter", "seriesChips", "jobSelect", "bodyTagStats",
      "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageItemLabel", "stageFileLabel", "stagePos", "stageWrap", "stageCanvas",
-     "stageOverlay", "stageEmpty", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
+     "stageOverlay", "stageEmpty", "stageFilePrev", "stageFileNext", "btnZoomOut", "btnZoomIn", "btnZoomFit", "zoomLabel", "btnPrevItem", "btnNextItem",
      "anmNavRow", "btnAnmPrev", "btnAnmNext", "anmNavStrip",
      "btnPlay", "btnPrevFrame", "framePos", "btnNextFrame", "dirGroup", "dirPos", "dirPills",
      "layerToggles", "speedGroup", "speedSeg", "btnSpeed1", "btnSpeedHalf", "palGroup", "palSelect", "btnPalPrev", "btnPalNext", "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo", "attachPanel", "attachCount", "attachGrid",
@@ -110,6 +110,8 @@
     window.addEventListener("popstate", onHistoryPop);
     try { history.replaceState({ rsView: "sadCatalog" }, ""); } catch (e) { /* file:// 等で履歴が使えない場合は無視 */ }
     RS.LeaveGuard.init({ isActive: () => state.entries.length > 0 || state.plts.length > 0 || state.busy || !!state.parseRun });
+    els.stageFilePrev.addEventListener("click", () => stepFile(-1));
+    els.stageFileNext.addEventListener("click", () => stepFile(1));
     els.btnPrevItem.addEventListener("click", () => stepItem(-1));
     els.btnNextItem.addEventListener("click", () => stepItem(1));
     // ANM 項目行: ボタンクリックで直接移動、◀ ▶ で横スクロール
@@ -1224,7 +1226,7 @@
 
   // ---- ファイル一覧 ⇄ 詳細ステージ ------------------------------------------------------
   // ファイルカードのクリック: 先頭の非空 ANM を詳細ステージで直接開く
-  function openFileStage(fileId, anmIndex) {
+  function openFileStage(fileId, anmIndex, opts) {
     const e = state.entries.find(x => x.id === fileId);
     if (!e || !e.model) return;
     if (!e.model.animations.length) { RS.UI.toast("このファイルには ANM がありません", "info", 2600); return; }
@@ -1236,7 +1238,7 @@
     state.filtered = list;
     let pos = anmIndex == null ? 0 : list.findIndex(c => c.anmIndex === anmIndex);
     if (pos < 0) pos = 0;
-    openStage(pos);
+    openStage(pos, opts);
   }
 
   function openErrorModal(entry) {
@@ -1389,6 +1391,48 @@
     openStage(state.filtered.indexOf(next), { keepState: { dir: state.preferredDir != null ? state.preferredDir : st.dir, play: !!(st.playing || st.autoPlay), zoom: st.zoom, panX: st.panX, panY: st.panY } });
   }
 
+  function sadFileNavList() {
+    const base = (state.filteredFiles && state.filteredFiles.length) ? state.filteredFiles : computeFileList();
+    return base.filter(c => c && c.entry && !c.error && c.entry.model && c.entry.model.animations && c.entry.model.animations.length);
+  }
+
+  function updateFileNav(st) {
+    const list = sadFileNavList();
+    const idx = (st && st.entry) ? list.findIndex(c => c.entry.id === st.entry.id) : -1;
+    const setBtn = (btn, target, label, endNote) => {
+      if (!btn) return;
+      const ok = !!target;
+      btn.disabled = !ok;
+      if (ok) {
+        const text = label + ": " + (target.entry.rel || target.entry.name || "");
+        btn.title = text;
+        btn.setAttribute("aria-label", text);
+      } else {
+        const text = label + "（" + (idx < 0 ? "一覧に含まれていません" : endNote) + "）";
+        btn.title = text;
+        btn.setAttribute("aria-label", text);
+      }
+    };
+    setBtn(els.stageFilePrev, idx > 0 ? list[idx - 1] : null, "前のSAD", "先頭です");
+    setBtn(els.stageFileNext, idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null, "次のSAD", "末尾です");
+  }
+
+  function stepFile(delta) {
+    const st = state.stage;
+    if (!st) return;
+    const list = sadFileNavList();
+    const idx = list.findIndex(c => c.entry && c.entry.id === st.entry.id);
+    if (idx < 0) return;
+    const target = list[idx + delta];
+    if (!target) return;
+    const keep = {
+      dir: state.preferredDir != null ? state.preferredDir : st.dir,
+      play: !!(st.playing || st.autoPlay),
+      zoom: st.zoom, panX: st.panX, panY: st.panY
+    };
+    openFileStage(target.entry.id, null, { keepState: keep });
+  }
+
   function updateStageHeader(st) {
     const e = st.entry, m = st.model, f = m.format, anm = currentAnm(st);
     clear(els.stageBadges);
@@ -1402,6 +1446,7 @@
     // 前/次は端で行き止まりにせず反対端へループする (1 件以下のときだけ無効)
     els.btnPrevItem.disabled = valid.length <= 1 || vi < 0;
     els.btnNextItem.disabled = valid.length <= 1 || vi < 0;
+    updateFileNav(st);
     syncAnmNav(st, valid, vi);
   }
 

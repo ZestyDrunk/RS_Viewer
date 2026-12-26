@@ -363,8 +363,10 @@
 .rs-stage-nav.is-next { right: 14px; }
 .rs-stage-nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .rs-viewer-stage:hover .rs-stage-nav,
+.rs-stage-canvas-wrap:hover .rs-stage-nav,
 .rs-stage-nav:not(:disabled):focus-visible { opacity: .42; pointer-events: auto; }
 .rs-viewer-stage:hover .rs-stage-nav:not(:disabled):hover,
+.rs-stage-canvas-wrap:hover .rs-stage-nav:not(:disabled):hover,
 .rs-stage-nav:not(:disabled):focus-visible {
   opacity: .96;
   background: rgba(255, 255, 255, .95);
@@ -373,7 +375,8 @@
   box-shadow: 0 6px 20px rgba(30, 24, 14, .20), 0 0 0 1px rgba(200, 68, 45, .16);
 }
 .rs-stage-nav:not(:disabled):active { transform: translateY(-50%) scale(.96); }
-.rs-viewer-stage:hover .rs-stage-nav:disabled {
+.rs-viewer-stage:hover .rs-stage-nav:disabled,
+.rs-stage-canvas-wrap:hover .rs-stage-nav:disabled {
   opacity: .20;
   background: rgba(255, 255, 255, .55);
   border-color: rgba(255, 255, 255, .60);
