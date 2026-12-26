@@ -333,6 +333,7 @@
 .rs-attach-msg.is-warn { color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; }
 
 /* ---- modal viewer (SD / SMI / Asset / Images) ------------------------------------------ */
+.rs-stage-area { position: relative; }
 .rs-viewer-stage {
   position: relative; height: clamp(300px, 54vh, 600px);
   border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line);
@@ -382,12 +383,12 @@
   .rs-stage-nav:disabled { opacity: .17; pointer-events: none; }
 }
 .rs-viewer-msg {
-  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   padding: 20px; text-align: center; color: var(--ink-2); font-weight: 600; background: rgba(255, 255, 255, .6);
 }
 .rs-viewer-msg small { font-weight: 400; color: var(--ink-3); overflow-wrap: anywhere; max-width: 90%; }
 .rs-viewer-msg.is-soft {
-  inset: 10px 10px auto 10px; display: block; padding: 6px 12px; text-align: left;
+  position: static; inset: auto; display: block; margin-bottom: 8px; padding: 6px 12px; text-align: left;
   background: var(--amber-soft); border: 1px solid #ead6b0; border-radius: 10px;
   color: #71490a; font-size: 12.5px; font-weight: 600; pointer-events: none;
 }

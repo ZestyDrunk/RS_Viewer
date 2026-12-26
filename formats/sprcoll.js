@@ -131,10 +131,10 @@ RS.Formats.SprColl = (() => {
     return coll;
   }
 
-  function decodeRgba(words, count, w, h) {
+  function decodeRgba(words, w, h) {
     const out = new Uint8ClampedArray(w * h * 4);
     let k = 0, p = 0;
-    const max = Math.min(count, w * h);
+    const max = w * h;
     while (k < words.length && p < max) {
       const t = words[k++];
       const c = t & 0x7fffffff;
@@ -165,7 +165,7 @@ RS.Formats.SprColl = (() => {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const words = new Uint32Array(nWords);
     for (let i = 0; i < nWords; i++) words[i] = dv.getUint32(i * 4, true);
-    return decodeRgba(words, nWords, entry.w, entry.h);
+    return decodeRgba(words, entry.w, entry.h);
   }
   function entryRgbaFromBytes(coll, entry, payloadBytes) {
     const start = coll.dataBase + entry.ro;

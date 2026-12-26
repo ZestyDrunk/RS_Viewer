@@ -497,6 +497,114 @@ RS.Formats.RawAsst = (() => {
     ctx.restore();
   }
 
+  const DEFAULT_BOX_SLOT = {
+    fillWeight: 1, horizontalAlignment: "Fill", verticalAlignment: "Fill", sizeRule: "Auto",
+    padding: { Left: 0, Top: 0, Right: 0, Bottom: 0 }
+  };
+
+  function sizeBoxRect(node, rect) {
+    if (!node || node.type !== "SizeBox" || !node.sizeBox) return rect;
+    const sb = node.sizeBox, w0 = Math.max(0, rect.w), h0 = Math.max(0, rect.h);
+    let w = w0, h = h0, x = rect.x, y = rect.y;
+    const sw = Number(sb.width) || 0, sh = Number(sb.height) || 0;
+    if (sb.overrideWidth && sw > 0) { w = Math.min(w0, sw); x = rect.x + (w0 - w) / 2; }
+    if (sb.overrideHeight && sh > 0) { h = Math.min(h0, sh); y = rect.y + (h0 - h) / 2; }
+    return { x, y, w: Math.max(0, w), h: Math.max(0, h) };
+  }
+
+  function desiredSizeFromCanvasSlot(slot, parent) {
+    const cs = slot || {}, o = cs.offset || {}, a = cs.anchor || {};
+    const mn = a.Min || { x: 0, y: 0 }, mx = a.Max || mn;
+    const minx = Number(mn.x) || 0, miny = Number(mn.y) || 0, maxx = Number(mx.x) || 0, maxy = Number(mx.y) || 0;
+    const left = Number(o.Left) || 0, top = Number(o.Top) || 0, right = Number(o.Right) || 0, bottom = Number(o.Bottom) || 0;
+    const stretchedX = maxx !== minx, stretchedY = maxy !== miny;
+    const w = stretchedX
+      ? parent.w * (maxx - minx) - left - right
+      : (cs.widthUnit === "Percent" ? parent.w * right / 100 : right);
+    const h = stretchedY
+      ? parent.h * (maxy - miny) - top - bottom
+      : (cs.heightUnit === "Percent" ? parent.h * bottom / 100 : bottom);
+    return { w: Math.max(0, w), h: Math.max(0, h) };
+  }
+
+  function boxLayoutChildren(node, parentRect) {
+    const kids = (node && Array.isArray(node.children) ? node.children : [])
+      .filter(c => c && typeof c === "object" && !Array.isArray(c));
+    const isV = node && node.type === "VerticalBox";
+    const out = [];
+    let cursor = isV ? parentRect.y : parentRect.x;
+    for (const ch of kids) {
+      const slot = (ch.boxSlot && typeof ch.boxSlot === "object") ? ch.boxSlot : DEFAULT_BOX_SLOT;
+      const pad = slot.padding || {};
+      const pl = Number(pad.Left) || 0, pt = Number(pad.Top) || 0, pr = Number(pad.Right) || 0, pb = Number(pad.Bottom) || 0;
+      const ds = desiredSizeFromCanvasSlot(ch.canvasSlot, parentRect);
+      const dw = ds.w > 0 ? ds.w : 0, dh = ds.h > 0 ? ds.h : 0;
+      const halign = slot.horizontalAlignment || "Fill", valign = slot.verticalAlignment || "Fill";
+      const availW = Math.max(0, parentRect.w - pl - pr), availH = Math.max(0, parentRect.h - pt - pb);
+      let x, y, w, h;
+      if (isV) {
+        if (halign === "Fill") w = availW; else w = Math.min(dw || availW, availW);
+        h = Math.min(dh || availH, availH);
+        x = parentRect.x + pl;
+        if (halign === "Center") x = parentRect.x + pl + (availW - w) / 2;
+        else if (halign === "Right") x = parentRect.x + pl + (availW - w);
+        y = cursor + pt;
+        cursor = y + h + pb;
+      } else {
+        if (valign === "Fill") h = availH; else h = Math.min(dh || availH, availH);
+        w = Math.min(dw || availW, availW);
+        y = parentRect.y + pt;
+        if (valign === "Center") y = parentRect.y + pt + (availH - h) / 2;
+        else if (valign === "Bottom") y = parentRect.y + pt + (availH - h);
+        x = cursor + pl;
+        cursor = x + w + pr;
+      }
+      out.push({ node: ch, rect: { x, y, w: Math.max(0, w), h: Math.max(0, h) } });
+    }
+    return out;
+  }
+
+  function gridCells(node, rect) {
+    const g = (node && node.gridPanel) || {};
+    const cols = Math.max(1, Math.round(Number(g.columns)) || 1);
+    const rows = Math.max(1, Math.round(Number(g.rows)) || 1);
+    const csx = Number(g.columnSpacing) || 0, csy = Number(g.rowSpacing) || 0;
+    const cw = Number(g.cellWidth) > 0 ? Number(g.cellWidth) : Math.max(0, (rect.w - csx * (cols - 1)) / cols);
+    const ch = Number(g.cellHeight) > 0 ? Number(g.cellHeight) : Math.max(0, (rect.h - csy * (rows - 1)) / rows);
+    const cells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        cells.push({ x: rect.x + c * (cw + csx), y: rect.y + r * (ch + csy), w: cw, h: ch });
+        if (cells.length >= 400) return cells;
+      }
+    }
+    return cells;
+  }
+
+  function expandableAreaChildren(node, rect) {
+    const kids = (node && Array.isArray(node.children) ? node.children : [])
+      .filter(c => c && typeof c === "object" && !Array.isArray(c));
+    const ea = (node && node.expandableArea) || {};
+    let head = kids.find(c => /^Head(?:_|$)/i.test(c.name || ""));
+    let body = kids.find(c => /^Body(?:_|$)/i.test(c.name || ""));
+    if (!head && !body && kids.length) head = kids[0];
+    if (!body && kids.length > 1) { const alt = kids.find(c => c !== head); if (alt) body = alt; }
+    const headHeight = Math.max(0, Number(ea.headHeight) || 0);
+    const headH = Math.min(Math.max(0, rect.h), headHeight > 0 ? headHeight : Math.max(0, rect.h));
+    const out = [];
+    if (head) out.push({ node: head, rect: { x: rect.x, y: rect.y, w: Math.max(0, rect.w), h: headH } });
+    if (body && ea.initiallyExpanded !== false) {
+      const indent = Math.max(0, Number(ea.bodyIndent) || 0);
+      const spacing = Math.max(0, Number(ea.bodySpacing) || 0);
+      const top = rect.y + headH + spacing;
+      const availH = Math.max(0, rect.h - headH - spacing);
+      const explicitH = Number(ea.bodyHeight) > 0 ? Number(ea.bodyHeight) : 0;
+      out.push({ node: body, rect: { x: rect.x + indent, y: top, w: Math.max(0, rect.w - indent), h: explicitH > 0 ? Math.min(availH, explicitH) : availH } });
+    }
+    for (const c of kids) if (c !== head && c !== body) out.push({ node: c, rect: layoutRect(c.canvasSlot || {}, rect) });
+    return out;
+  }
+
   // 1920x1080 UI scene rendering.
   //   opts: { scale (canvas pixels per logical px), frameIndex,
   //           getAnim(refPath) -> Promise<{frames:[paths|{path,rect}], rects?:[rect], frameRate}|null>,
@@ -508,18 +616,23 @@ RS.Formats.RawAsst = (() => {
     const o = opts || {};
     const scale = o.scale || 1, frameIndex = o.frameIndex || 0;
     const missing = new Set(), animsUsed = new Map();
+    const zOf = n => ((n && n.canvasSlot && Number(n.canvasSlot.zOrder)) || 0);
+    const kidsOf = node => (node && Array.isArray(node.children) ? node.children : [])
+      .filter(c => c && typeof c === "object" && !Array.isArray(c));
+    const sortedKids = node => kidsOf(node).slice().sort((a, b) => zOf(a) - zOf(b));
     ctx.save();
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, 1920, 1080);
     ctx.imageSmoothingEnabled = o.smooth !== false;
-    const kidsOf = node => (node && node.children ? node.children : []).slice().sort((a, b) => (((a.canvasSlot || {}).zOrder || 0) - ((b.canvasSlot || {}).zOrder || 0)));
 
-    async function paint(node, parent, baseAlpha, depth) {
-      if (!node || typeof node !== "object" || node.hidden === true) return;
-      const rect = layoutRect(node.canvasSlot || {}, parent);
+    async function paintNode(node, rect, baseAlpha, depth) {
+      if (!node || typeof node !== "object" || node.hidden === true || node.collapsed === true) return;
+      const r0 = { x: rect.x, y: rect.y, w: Math.max(0, rect.w), h: Math.max(0, rect.h) };
+      const r = node.type === "SizeBox" ? sizeBoxRect(node, r0) : r0;
       const na = node.color && typeof node.color.a === "number" ? Math.max(0, Math.min(1, node.color.a)) : 1;
       const alpha = baseAlpha * na;
-      if (rect.w > 0 && rect.h > 0) {
+
+      if (r.w > 0 && r.h > 0) {
         const src = imageSourceOf(node);
         const refRaw = src && src.asset && src.asset.lastKnownPath ? src.asset.lastKnownPath : "";
         if (src && (refRaw || src.type === "Object")) {
@@ -554,33 +667,75 @@ RS.Formats.RawAsst = (() => {
           }
           if (img && alpha > 0) {
             ctx.globalAlpha = alpha;
-            if (node.type === "NineSlice" && node.nineSlice) drawNineSlice(ctx, img, node.nineSlice, rect);
-            else ctx.drawImage(img, rect.x, rect.y, rect.w, rect.h);
+            if (node.type === "NineSlice" && node.nineSlice) drawNineSlice(ctx, img, node.nineSlice, r);
+            else ctx.drawImage(img, r.x, r.y, r.w, r.h);
             ctx.globalAlpha = 1;
           } else if (!img && missKey) missing.add(missKey);
         }
       }
-      if (depth < 8 && o.getUiRoot && (node.type === "UIInstance" || node.type === "AssetScrollBox")) {
-        const uiPath = node.uiAsset && node.uiAsset.lastKnownPath ? normalizeRef(node.uiAsset.lastKnownPath) : "";
-        if (uiPath) {
+
+      const uiPath = node.uiAsset && node.uiAsset.lastKnownPath ? normalizeRef(node.uiAsset.lastKnownPath) : "";
+      if (depth < 8 && o.getUiRoot && uiPath && (node.type === "UIInstance" || node.type === "AssetScrollBox")) {
+        const sub = await o.getUiRoot(uiPath);
+        if (sub) {
+          ctx.save();
+          if (node.type === "AssetScrollBox") { ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip(); }
+          await paintNode(sub, r, alpha, depth + 1);
+          ctx.restore();
+        } else missing.add(uiPath);
+      }
+
+      if (node.type === "GridPanel") {
+        const kids = sortedKids(node);
+        if (!kids.length && uiPath && o.getUiRoot && depth < 8) {
           const sub = await o.getUiRoot(uiPath);
           if (sub) {
-            ctx.save();
-            if (node.type === "AssetScrollBox") { ctx.beginPath(); ctx.rect(rect.x, rect.y, rect.w, rect.h); ctx.clip(); }
-            for (const ch of kidsOf(sub)) await paint(ch, rect, alpha, depth + 1);
-            ctx.restore();
-          } else missing.add(uiPath);
+            for (const cell of gridCells(node, r)) await paintNode(sub, cell, alpha, depth + 1);
+          } else if (!missing.has(uiPath)) missing.add(uiPath);
+        } else if (kids.length) {
+          const cells = gridCells(node, r);
+          if (cells.length) {
+            for (const it of boxLayoutGridChildren(kids, cells)) await paintNode(it.node, it.rect, alpha, depth + 1);
+          }
         }
+        return;
       }
-      for (const ch of kidsOf(node)) await paint(ch, rect, alpha, depth + 1);
+
+      if (node.type === "ExpandableArea") {
+        for (const it of expandableAreaChildren(node, r)) await paintNode(it.node, it.rect, alpha, depth + 1);
+        return;
+      }
+
+      if (node.type === "VerticalBox" || node.type === "HorizontalBox") {
+        const pairs = boxLayoutChildren(node, r);
+        pairs.sort((a, b) => zOf(a.node) - zOf(b.node));
+        for (const it of pairs) await paintNode(it.node, it.rect, alpha, depth + 1);
+        return;
+      }
+
+      const clip = node.type === "ScrollBox" || node.type === "AssetScrollBox";
+      if (clip) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+      }
+      for (const ch of sortedKids(node)) {
+        await paintNode(ch, layoutRect(ch.canvasSlot || {}, r), alpha, depth + 1);
+      }
+      if (clip) ctx.restore();
     }
 
     for (const root of sceneRoots) {
       if (!root) continue;
-      for (const ch of kidsOf(root)) await paint(ch, { x: 0, y: 0, w: 1920, h: 1080 }, 1, 0);
+      await paintNode(root, { x: 0, y: 0, w: 1920, h: 1080 }, 1, 0);
     }
     ctx.restore();
     return { anims: Array.from(animsUsed.values()), missing: Array.from(missing) };
+  }
+
+  function boxLayoutGridChildren(kids, cells) {
+    const pairs = kids.map((ch, i) => ({ node: ch, rect: cells[i % cells.length] }));
+    pairs.sort((a, b) => (((a.node.canvasSlot || {}).zOrder || 0) - ((b.node.canvasSlot || {}).zOrder || 0)));
+    return pairs;
   }
 
   // Simplify a ui node for the layout tree view.
