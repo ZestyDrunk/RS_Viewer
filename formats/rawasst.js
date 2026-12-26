@@ -15,6 +15,105 @@ RS.Formats = RS.Formats || {};
 RS.Formats.RawAsst = (() => {
   "use strict";
   const decoder = new TextDecoder("utf-8");
+  const utf8Strict = (() => { try { return new TextDecoder("utf-8", { fatal: true }); } catch (e) { return decoder; } })();
+  const cp949 = (() => { try { return new TextDecoder("euc-kr"); } catch (e) { return null; } })();
+  function decodeText(bytes) {
+    if (!bytes || !bytes.length) return "";
+    try { return utf8Strict.decode(bytes); }
+    catch (e) {
+      if (cp949) { try { return cp949.decode(bytes); } catch (e2) { /* fall through */ } }
+      return decoder.decode(bytes);
+    }
+  }
+
+  // ---- legacy "dgui" token format -------------------------------------------
+  // 旧 Asset (RAWASST v1 + meta "dgui") のペイロード先頭で使われる独自タグ形式。
+  //   0x00..0x17: 小さい非負整数
+  //   0x18 / 0x19 / 0x1a / 0x1b: u8 / u16BE / u32BE / u64BE
+  //   0x60..0x7f: 短い文字列 (長さ = tag & 0x1f)、0x78 + u8 長: 長い文字列
+  //   0xa0..0xaf: マップ (件数 = tag & 0x0f)、0x90..0x9f: 配列 (件数 = tag & 0x0f)
+  //   0x58 / 0x59 / 0x5a: 長さ (u8 / u16BE / u32BE) 付きバイト列
+  //   0xc0 / 0xc2 / 0xc3: null / false / true
+  function readDgui(bytes, opts) {
+    const o = opts || {};
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    let i = 0;
+    function need(n) { if (i + n > b.length) throw new Error("dgui データが途中で切れています"); }
+    function value() {
+      if (i >= b.length) throw new Error("dgui データが途中で切れています");
+      const t = b[i++];
+      if (t <= 0x17) return t;
+      if (t === 0x18) { need(1); return b[i++]; }
+      if (t === 0x19) { need(2); const v = view.getUint16(i, false); i += 2; return v; }
+      if (t === 0x1a) { need(4); const v = view.getUint32(i, false); i += 4; return v; }
+      if (t === 0x1b) { need(8); const v = Number(view.getBigUint64(i, false)); i += 8; return v; }
+      if (t >= 0x60 && t <= 0x7f) {
+        const n = t & 0x1f; if (i + n > b.length) throw new Error("dgui 文字列が途中で切れています");
+        const s = decodeText(b.subarray(i, i + n)); i += n; return s;
+      }
+      if (t === 0x78) {
+        need(1); const n = b[i++]; if (i + n > b.length) throw new Error("dgui 文字列が途中で切れています");
+        const s = decodeText(b.subarray(i, i + n)); i += n; return s;
+      }
+      if (t === 0x58 || t === 0x59 || t === 0x5a) {
+        let n;
+        if (t === 0x58) { need(1); n = b[i++]; }
+        else if (t === 0x59) { need(2); n = view.getUint16(i, false); i += 2; }
+        else { need(4); n = view.getUint32(i, false); i += 4; }
+        const at = i;
+        if (!Number.isSafeInteger(n) || n < 0) throw new Error("dgui バイト列長が不正です");
+        if (at + n > b.length && !o.allowTruncatedBytes) throw new Error("dgui バイト列が途中で切れています");
+        i = at + n;
+        return { __dguiBytes: true, offset: at, length: n };
+      }
+      if (t >= 0xa0 && t <= 0xaf) {
+        const n = t & 0x0f, obj = {};
+        for (let k = 0; k < n; k++) {
+          const key = value();
+          if (typeof key !== "string") throw new Error("dgui マップのキーが文字列ではありません");
+          obj[key] = value();
+        }
+        return obj;
+      }
+      if (t >= 0x90 && t <= 0x9f) {
+        const n = t & 0x0f, arr = [];
+        for (let k = 0; k < n; k++) arr.push(value());
+        return arr;
+      }
+      if (t === 0xc0) return null;
+      if (t === 0xc2) return false;
+      if (t === 0xc3) return true;
+      throw new Error("未対応の dgui タグ: 0x" + t.toString(16));
+    }
+    const v = value();
+    return { value: v, end: i };
+  }
+
+  function isSprcollBytes(bytes) {
+    if (!bytes || bytes.length < 8) return false;
+    return bytes[0] === 0x53 && bytes[1] === 0x50 && bytes[2] === 0x52 && bytes[3] === 0x43 && bytes[4] === 0x4f &&
+      bytes[5] === 0x4c && bytes[6] === 0x4c && bytes[7] === 0;
+  }
+
+  // dgui ペイロード先頭 (allowTruncatedBytes で先頭だけでも可) から旧テクスチャ情報を得る
+  function dguiTextureInfo(payload) {
+    let r;
+    try { r = readDgui(payload, { allowTruncatedBytes: true }); } catch (e) { return null; }
+    const v = r.value;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    if (!v.pixels || !v.pixels.__dguiBytes || !("width" in v) || !("height" in v)) return null;
+    const w = Number(v.width), h = Number(v.height), px = v.pixels;
+    if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0 || px.length !== w * h * 4) return null;
+    if (String(v.format || "BGRA8") !== "BGRA8") return null;
+    const alphaMode = String(v.alphaMode || "Straight");
+    if (alphaMode !== "Straight" && alphaMode !== "Premultiplied") return null;
+    return {
+      width: w, height: h, format: "BGRA8", alphaMode, encoding: "raw_bgra8", version: 1,
+      pixelOffset: px.offset, pixelLength: px.length, headerEnd: r.end,
+      texturePayload: { width: w, height: h, encoding: "raw_bgra8", format: "BGRA8", alphaMode, version: 1 }
+    };
+  }
 
   // ---- MessagePack ----------------------------------------------------------
   function msgpack(bytes) {
@@ -33,7 +132,7 @@ RS.Formats.RawAsst = (() => {
       const asNum = Number(big);
       return Number.isSafeInteger(asNum) ? asNum : big.toString();
     }
-    function str(n) { const at = take(n); return decoder.decode(bytes.subarray(at, i)); }
+    function str(n) { const at = take(n); return decodeText(bytes.subarray(at, i)); }
     function arr(n) { const a = []; for (let k = 0; k < n; k++) a.push(read()); return a; }
     function obj(n) {
       const o = {};
@@ -67,6 +166,77 @@ RS.Formats.RawAsst = (() => {
     return read();
   }
 
+  // ---- CBOR (旧 dgui 系 Asset のメタ・ペイロード) ------------------------------
+  function keyStr(k) {
+    if (typeof k === "string") return k;
+    if (k instanceof Uint8Array) return "0x" + Array.from(k, x => x.toString(16).padStart(2, "0")).join("");
+    return String(k);
+  }
+  function cbor(input) {
+    const b = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    let i = 0;
+    function need(n) { if (n < 0 || i + n > b.length) throw new Error("CBOR データが途中で切れています"); }
+    function u8() { need(1); return b[i++]; }
+    function arg(ai) {
+      if (ai < 24) return ai;
+      if (ai === 24) return u8();
+      if (ai === 25) { need(2); const v = view.getUint16(i, false); i += 2; return v; }
+      if (ai === 26) { need(4); const v = view.getUint32(i, false); i += 4; return v; }
+      if (ai === 27) { need(8); const v = Number(view.getBigUint64(i, false)); i += 8; return v; }
+      throw new Error("未対応の CBOR 長さ指定: " + ai);
+    }
+    function f16() {
+      need(2); const h = view.getUint16(i, false); i += 2;
+      const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, f = h & 1023;
+      if (e === 0) return s * Math.pow(2, -14) * (f / 1024);
+      if (e === 31) return f ? NaN : s * Infinity;
+      return s * Math.pow(2, e - 15) * (1 + f / 1024);
+    }
+    function read(depth) {
+      if (depth > 80) throw new Error("CBOR の入れ子が深すぎます");
+      const ib = u8(), mt = ib >> 5, ai = ib & 31;
+      if (mt === 0) return arg(ai);
+      if (mt === 1) return -1 - arg(ai);
+      if (mt === 2) {
+        if (ai === 31) {
+          const chunks = []; let total = 0;
+          while (b[i] !== 0xff) { const ch = read(depth + 1); if (!(ch instanceof Uint8Array)) throw new Error("CBOR のバイト列チャンクが不正です"); chunks.push(ch); total += ch.length; }
+          i++; const out = new Uint8Array(total); let o = 0; for (const ch of chunks) { out.set(ch, o); o += ch.length; } return out;
+        }
+        const n = arg(ai); need(n); const v = b.subarray(i, i + n); i += n; return v;
+      }
+      if (mt === 3) {
+        if (ai === 31) { let s = ""; while (b[i] !== 0xff) { const ch = read(depth + 1); s += typeof ch === "string" ? ch : String(ch); } i++; return s; }
+        const n = arg(ai); need(n); const s = decodeText(b.subarray(i, i + n)); i += n; return s;
+      }
+      if (mt === 4) {
+        if (ai === 31) { const a = []; while (b[i] !== 0xff) a.push(read(depth + 1)); i++; return a; }
+        const n = arg(ai); const a = new Array(n); for (let k = 0; k < n; k++) a[k] = read(depth + 1); return a;
+      }
+      if (mt === 5) {
+        const o = {};
+        if (ai === 31) { while (b[i] !== 0xff) { const k = keyStr(read(depth + 1)); o[k] = read(depth + 1); } i++; return o; }
+        const n = arg(ai); for (let k = 0; k < n; k++) { const key = keyStr(read(depth + 1)); o[key] = read(depth + 1); } return o;
+      }
+      if (mt === 6) { arg(ai); return read(depth + 1); }
+      if (mt === 7) {
+        if (ai === 20) return false;
+        if (ai === 21) return true;
+        if (ai === 22 || ai === 23) return null;
+        if (ai === 24) return u8();
+        if (ai === 25) return f16();
+        if (ai === 26) { need(4); const v = view.getFloat32(i, false); i += 4; return v; }
+        if (ai === 27) { need(8); const v = view.getFloat64(i, false); i += 8; return v; }
+        if (ai === 31) throw new Error("予期しない CBOR break");
+        throw new Error("未対応の CBOR 単純値: " + ai);
+      }
+      throw new Error("未対応の CBOR 型: 0x" + ib.toString(16));
+    }
+    const value = read(0);
+    return value;
+  }
+
   // ---- container ------------------------------------------------------------
   // head: at least first 44 bytes. fileSize: total size of the .asset file.
   function headerInfo(head, fileSize) {
@@ -84,21 +254,66 @@ RS.Formats.RawAsst = (() => {
     return { version, metaOffset: mo, metaLength: ml, payloadOffset: po, payloadLength: pl, fileSize };
   }
 
+  function tagString(o) {
+    if (!o || typeof o !== "object" || !o.typeTag || typeof o.typeTag !== "object") return "";
+    return o.typeTag.String !== undefined ? String(o.typeTag.String) : String(Object.values(o.typeTag)[0] ?? "");
+  }
+
   // prefix: bytes [0, metaOffset + metaLength)
   function parseMetaPrefix(prefix, fileSize) {
     const b = prefix instanceof Uint8Array ? prefix : new Uint8Array(prefix);
     const h = headerInfo(b.subarray(0, 44), fileSize == null ? b.length : fileSize);
     if (b.length < h.metaOffset + h.metaLength) throw new Error("メタデータが途中で切れています");
-    const meta = msgpack(b.subarray(h.metaOffset, h.metaOffset + h.metaLength));
-    return Object.assign({ meta, type: (meta.typeTag && meta.typeTag.String) || "unknown" }, h);
+    const metaBytes = b.subarray(h.metaOffset, h.metaOffset + h.metaLength);
+    let encoding = (metaBytes.length && metaBytes[0] >= 0x80 && metaBytes[0] <= 0x8f) ? "msgpack" : "cbor";
+    let meta;
+    try { meta = encoding === "cbor" ? cbor(metaBytes) : msgpack(metaBytes); }
+    catch (e) {
+      encoding = encoding === "cbor" ? "msgpack" : "cbor";
+      meta = encoding === "cbor" ? cbor(metaBytes) : msgpack(metaBytes);
+    }
+    const metaObj = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : null;
+    const wrapped = !!(metaObj && metaObj.dgui && typeof metaObj.dgui === "object");
+    // CBOR 版メタの旧 Asset (旧 dgui 系) は typeTag が通常の位置にある。
+    // 旧実装で "dgui" に見えたのは、CBOR マップ先頭 a4 を MessagePack の fixstr と誤読したため。
+    const legacyDgui = encoding === "cbor" || wrapped;
+    const infoObj = wrapped ? metaObj.dgui : metaObj;
+    const type = tagString(infoObj) || (typeof meta === "string" ? meta : "unknown");
+    return Object.assign({ meta, metaInfo: infoObj || {}, encoding, type, legacyDgui }, h);
   }
 
   function parse(buffer) {
     const b = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     const prefix = parseMetaPrefix(b, b.length);
     const payloadBytes = b.subarray(prefix.payloadOffset, prefix.payloadOffset + prefix.payloadLength);
+    if (isSprcollBytes(payloadBytes)) {
+      return Object.assign({}, prefix, {
+        type: "sprite_collection",
+        meta: Object.assign({}, prefix.metaInfo, { typeTag: { String: "sprite_collection" } }),
+        payload: null, rawPayload: payloadBytes, bytes: payloadBytes
+      });
+    }
+    if (prefix.legacyDgui) {
+      if (prefix.type === "texture") {
+        const ti = dguiTextureInfo(payloadBytes);
+        if (ti) {
+          const abs = prefix.payloadOffset + ti.pixelOffset;
+          return Object.assign({}, prefix, {
+            meta: Object.assign({}, prefix.metaInfo, { typeTag: { String: "texture" }, texturePayload: ti.texturePayload }),
+            payloadOffset: abs, payloadLength: ti.pixelLength,
+            payload: null, bytes: b.subarray(abs, abs + ti.pixelLength)
+          });
+        }
+      }
+      let payload = null;
+      if (prefix.type === "ui" || prefix.type === "animation_texture") payload = cbor(payloadBytes);
+      return Object.assign({}, prefix, { payload, rawPayload: payloadBytes, bytes: payloadBytes, meta: Object.assign({}, prefix.metaInfo) });
+    }
+    if (prefix.type === "sprite_collection") {
+      return Object.assign({}, prefix, { payload: null, rawPayload: payloadBytes, bytes: payloadBytes });
+    }
     let payload = null;
-    if (prefix.type !== "texture") payload = msgpack(payloadBytes);
+    if (prefix.type !== "texture") payload = (prefix.encoding === "cbor" ? cbor : msgpack)(payloadBytes);
     return Object.assign({}, prefix, { payload, bytes: payloadBytes });
   }
 
@@ -108,7 +323,24 @@ RS.Formats.RawAsst = (() => {
     const hd = new Uint8Array(await ref.read(0, 44));
     const h = headerInfo(hd, ref.size);
     const prefix = new Uint8Array(await ref.read(0, h.metaOffset + h.metaLength));
-    return parseMetaPrefix(prefix, ref.size);
+    const pm = parseMetaPrefix(prefix, ref.size);
+    if (!pm.legacyDgui) return pm;
+    const headLen = Math.min(h.payloadLength, 512);
+    const head = new Uint8Array(await ref.read(h.payloadOffset, h.payloadOffset + headLen));
+    if (isSprcollBytes(head)) {
+      return Object.assign({}, pm, { type: "sprite_collection", meta: Object.assign({}, pm.metaInfo, { typeTag: { String: "sprite_collection" } }) });
+    }
+    if (pm.type === "texture") {
+      const ti = dguiTextureInfo(head);
+      if (ti) {
+        return Object.assign({}, pm, {
+          meta: Object.assign({}, pm.metaInfo, { typeTag: { String: "texture" }, texturePayload: ti.texturePayload }),
+          payloadOffset: h.payloadOffset + ti.pixelOffset,
+          payloadLength: ti.pixelLength
+        });
+      }
+    }
+    return Object.assign({}, pm, { meta: Object.assign({}, pm.metaInfo) });
   }
 
   // ---- textures ---------------------------------------------------------------
@@ -122,7 +354,19 @@ RS.Formats.RawAsst = (() => {
     return { width: w, height: h, encoding: spec.encoding, format: spec.format, alphaMode: spec.alphaMode || "", version: spec.version };
   }
 
-  // asset: {meta:{texturePayload}, bytes}; opts.scale (0<scale<=1) for thumbnails.
+  // opts.rect: {x,y,width,height} (アトラス切り出し。AnimationTexture の sourceRect 等)
+  function cropRect(rect, w, h) {
+    if (!rect) return null;
+    let x = Math.floor(Number(rect.x)), y = Math.floor(Number(rect.y));
+    let rw = Math.floor(Number(rect.width != null ? rect.width : rect.w));
+    let rh = Math.floor(Number(rect.height != null ? rect.height : rect.h));
+    if (![x, y, rw, rh].every(Number.isFinite) || rw <= 0 || rh <= 0) return null;
+    x = Math.max(0, Math.min(w - 1, x)); y = Math.max(0, Math.min(h - 1, y));
+    rw = Math.max(1, Math.min(w - x, rw)); rh = Math.max(1, Math.min(h - y, rh));
+    return { x, y, width: rw, height: rh };
+  }
+
+  // asset: {meta:{texturePayload}, bytes}; opts.scale (0<scale<=1) for thumbnails, opts.rect for crop.
   function decodeTexture(asset, opts) {
     const spec = asset.meta.texturePayload || {};
     const o = opts || {};
@@ -133,37 +377,31 @@ RS.Formats.RawAsst = (() => {
     }
     if (spec.encoding !== "raw_bgra8" || spec.format !== "BGRA8") throw new Error("未対応の画像形式: " + JSON.stringify(spec));
     const premul = spec.alphaMode === "Premultiplied";
+    const crop = cropRect(o.rect, w, h);
+    const sw = crop ? crop.width : w, sh = crop ? crop.height : h;
+    const ox = crop ? crop.x : 0, oy = crop ? crop.y : 0;
     const scale = o.scale && o.scale > 0 && o.scale < 1 ? o.scale : 1;
-    const dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale));
+    const dw = Math.max(1, Math.round(sw * scale)), dh = Math.max(1, Math.round(sh * scale));
     const canvas = RS.Pixels.createCanvas(dw, dh);
     const ctx = canvas.getContext("2d");
     const image = ctx.createImageData(dw, dh), out = image.data;
-    if (scale === 1 && premul) {
-      // 高速パス: 1:1 + Premultiplied
-      for (let i = 0; i < px.length; i += 4) {
-        const a = px[i + 3];
+    for (let y = 0; y < dh; y++) {
+      const sy = scale === 1 ? y : Math.min(sh - 1, Math.floor(y * sh / dh));
+      for (let x = 0; x < dw; x++) {
+        const sx = scale === 1 ? x : Math.min(sw - 1, Math.floor(x * sw / dw));
+        const si = ((oy + sy) * w + (ox + sx)) * 4, di = (y * dw + x) * 4;
+        const a = px[si + 3];
         if (a === 0) continue;
-        if (a === 255) { out[i] = px[i + 2]; out[i + 1] = px[i + 1]; out[i + 2] = px[i]; out[i + 3] = 255; continue; }
-        const k = 255 / a;
-        const r = Math.round(px[i + 2] * k), g = Math.round(px[i + 1] * k), b = Math.round(px[i] * k);
-        out[i] = r > 255 ? 255 : r; out[i + 1] = g > 255 ? 255 : g; out[i + 2] = b > 255 ? 255 : b; out[i + 3] = a;
-      }
-    } else {
-      for (let y = 0; y < dh; y++) {
-        const sy = scale === 1 ? y : Math.min(h - 1, Math.floor(y * h / dh));
-        for (let x = 0; x < dw; x++) {
-          const sx = scale === 1 ? x : Math.min(w - 1, Math.floor(x * w / dw));
-          const si = (sy * w + sx) * 4, di = (y * dw + x) * 4;
-          const a = px[si + 3];
-          if (a === 0) continue;
-          const k = premul ? 255 / a : 1;
-          const r = Math.round(px[si + 2] * k), g = Math.round(px[si + 1] * k), b = Math.round(px[si] * k);
-          out[di] = r > 255 ? 255 : r; out[di + 1] = g > 255 ? 255 : g; out[di + 2] = b > 255 ? 255 : b; out[di + 3] = a;
-        }
+        const k = premul ? 255 / a : 1;
+        const r = Math.round(px[si + 2] * k), g = Math.round(px[si + 1] * k), b = Math.round(px[si] * k);
+        out[di] = r > 255 ? 255 : r; out[di + 1] = g > 255 ? 255 : g; out[di + 2] = b > 255 ? 255 : b; out[di + 3] = a;
       }
     }
     ctx.putImageData(image, 0, 0);
-    return { canvas, width: w, height: h, dispW: dw, dispH: dh, spec: { encoding: spec.encoding, format: spec.format, alphaMode: spec.alphaMode, version: spec.version } };
+    return {
+      canvas, width: sw, height: sh, dispW: dw, dispH: dh, fullWidth: w, fullHeight: h,
+      spec: { encoding: spec.encoding, format: spec.format, alphaMode: spec.alphaMode, version: spec.version }
+    };
   }
 
   // ---- references ----------------------------------------------------------------
@@ -231,10 +469,40 @@ RS.Formats.RawAsst = (() => {
     };
   }
 
+  function drawNineSlice(ctx, img, nine, rect) {
+    const ns = nine || {}, b = ns.border || {};
+    const sw = img.width || 0, sh = img.height || 0;
+    if (!sw || !sh || rect.w <= 0 || rect.h <= 0) return;
+    const l = Math.max(0, Math.min(sw, Number(b.Left) || 0));
+    const r = Math.max(0, Math.min(sw - l, Number(b.Right) || 0));
+    const t = Math.max(0, Math.min(sh, Number(b.Top) || 0));
+    const bt = Math.max(0, Math.min(sh - t, Number(b.Bottom) || 0));
+    const fillCenter = ns.fillCenter !== false;
+    let dl = l, dr = r, dt = t, db = bt;
+    if (dl + dr > rect.w && dl + dr > 0) { const k = rect.w / (dl + dr); dl *= k; dr *= k; }
+    if (dt + db > rect.h && dt + db > 0) { const k = rect.h / (dt + db); dt *= k; db *= k; }
+    const sx = [0, l, sw - r, sw], sy = [0, t, sh - bt, sh];
+    const dx = [rect.x, rect.x + dl, rect.x + rect.w - dr, rect.x + rect.w];
+    const dy = [rect.y, rect.y + dt, rect.y + rect.h - db, rect.y + rect.h];
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < 3; i++) {
+        if (!fillCenter && i === 1 && j === 1) continue;
+        const sW = sx[i + 1] - sx[i], sH = sy[j + 1] - sy[j];
+        const dW = dx[i + 1] - dx[i], dH = dy[j + 1] - dy[j];
+        if (sW > 0 && sH > 0 && dW > 0 && dH > 0) ctx.drawImage(img, sx[i], sy[j], sW, sH, dx[i], dy[j], dW, dH);
+      }
+    }
+    ctx.restore();
+  }
+
   // 1920x1080 UI scene rendering.
   //   opts: { scale (canvas pixels per logical px), frameIndex,
-  //           getAnim(refPath) -> Promise<{frames:[paths], frameRate}|null>,
-  //           getTex(texPath) -> Promise<Canvas|null> }
+  //           getAnim(refPath) -> Promise<{frames:[paths|{path,rect}], rects?:[rect], frameRate}|null>,
+  //           getTex(texPath, rect) -> Promise<Canvas|null>,
+  //           getObject(collectionPath, objectGuid, imageSource) -> Promise<Canvas|null>,  // KR v2 Object
+  //           getUiRoot(uiPath) -> Promise<UI root node|null> }                         // KR v2 入れ子 UI
   // ctx canvas should be at least 1920*scale x 1080*scale.
   async function renderUiScene(sceneRoots, ctx, opts) {
     const o = opts || {};
@@ -244,35 +512,72 @@ RS.Formats.RawAsst = (() => {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, 1920, 1080);
     ctx.imageSmoothingEnabled = o.smooth !== false;
+    const kidsOf = node => (node && node.children ? node.children : []).slice().sort((a, b) => (((a.canvasSlot || {}).zOrder || 0) - ((b.canvasSlot || {}).zOrder || 0)));
 
-    async function paint(node, parent) {
+    async function paint(node, parent, baseAlpha, depth) {
+      if (!node || typeof node !== "object" || node.hidden === true) return;
       const rect = layoutRect(node.canvasSlot || {}, parent);
+      const na = node.color && typeof node.color.a === "number" ? Math.max(0, Math.min(1, node.color.a)) : 1;
+      const alpha = baseAlpha * na;
       if (rect.w > 0 && rect.h > 0) {
         const src = imageSourceOf(node);
-        const refPath = src && src.asset && src.asset.lastKnownPath ? normalizeRef(src.asset.lastKnownPath) : "";
-        if (refPath) {
-          let texPath = refPath;
-          if (src.type === "AnimationTexture") {
-            const anim = await o.getAnim(refPath);
-            if (anim && anim.frames && anim.frames.length) {
+        const refRaw = src && src.asset && src.asset.lastKnownPath ? src.asset.lastKnownPath : "";
+        if (src && (refRaw || src.type === "Object")) {
+          const refPath = normalizeRef(refRaw);
+          const srcType = src.type || "";
+          let img = null, missKey = refPath;
+          if (srcType === "None") {
+            missKey = null;
+          } else if (srcType === "AnimationTexture") {
+            const anim = o.getAnim ? await o.getAnim(refPath) : null;
+            const frames = anim && anim.frames ? anim.frames : [];
+            if (frames.length) {
+              const idx = ((frameIndex % frames.length) + frames.length) % frames.length;
+              const fr = frames[idx];
+              const fp = normalizeRef(typeof fr === "string" ? fr : (fr && (fr.path || (fr.texture && fr.texture.lastKnownPath))) || "");
+              let frRect = (fr && typeof fr === "object") ? (fr.rect || fr.sourceRect || null) : null;
+              if (!frRect && anim.rects && anim.rects[idx]) frRect = anim.rects[idx];
               animsUsed.set(refPath, anim);
-              texPath = anim.frames[((frameIndex % anim.frames.length) + anim.frames.length) % anim.frames.length];
-            } else { missing.add(refPath); texPath = null; }
+              missKey = fp || refPath;
+              if (fp) img = o.getTex ? await o.getTex(fp, frRect) : null;
+            }
+          } else if (srcType === "Object" || (src.objectGuid && srcType !== "Texture")) {
+            const gid = src.objectGuid || (src.entry && (src.entry.String || src.entry.string)) || "";
+            img = (o.getObject && refPath) ? await o.getObject(refPath, gid, src) : null;
+            // Object 型で SpriteCollection ではなく旧テクスチャ等を直接指す例があるため、テクスチャとしても試す
+            if (!img && refPath && o.getTex) img = await o.getTex(refPath, null);
+            missKey = refPath + (gid ? "#" + gid : "");
+          } else if (refPath) {
+            img = o.getTex ? await o.getTex(refPath, null) : null;
+          } else {
+            missKey = null;
           }
-          if (texPath) {
-            const tex = await o.getTex(texPath);
-            if (tex) ctx.drawImage(tex, rect.x, rect.y, rect.w, rect.h);
-            else missing.add(texPath);
-          }
+          if (img && alpha > 0) {
+            ctx.globalAlpha = alpha;
+            if (node.type === "NineSlice" && node.nineSlice) drawNineSlice(ctx, img, node.nineSlice, rect);
+            else ctx.drawImage(img, rect.x, rect.y, rect.w, rect.h);
+            ctx.globalAlpha = 1;
+          } else if (!img && missKey) missing.add(missKey);
         }
       }
-      const kids = (node.children || []).slice().sort((a, b) => (((a.canvasSlot || {}).zOrder || 0) - ((b.canvasSlot || {}).zOrder || 0)));
-      for (const ch of kids) await paint(ch, rect);
+      if (depth < 8 && o.getUiRoot && (node.type === "UIInstance" || node.type === "AssetScrollBox")) {
+        const uiPath = node.uiAsset && node.uiAsset.lastKnownPath ? normalizeRef(node.uiAsset.lastKnownPath) : "";
+        if (uiPath) {
+          const sub = await o.getUiRoot(uiPath);
+          if (sub) {
+            ctx.save();
+            if (node.type === "AssetScrollBox") { ctx.beginPath(); ctx.rect(rect.x, rect.y, rect.w, rect.h); ctx.clip(); }
+            for (const ch of kidsOf(sub)) await paint(ch, rect, alpha, depth + 1);
+            ctx.restore();
+          } else missing.add(uiPath);
+        }
+      }
+      for (const ch of kidsOf(node)) await paint(ch, rect, alpha, depth + 1);
     }
 
     for (const root of sceneRoots) {
-      const kids = (root.children || []).slice().sort((a, b) => (((a.canvasSlot || {}).zOrder || 0) - ((b.canvasSlot || {}).zOrder || 0)));
-      for (const ch of kids) await paint(ch, { x: 0, y: 0, w: 1920, h: 1080 });
+      if (!root) continue;
+      for (const ch of kidsOf(root)) await paint(ch, { x: 0, y: 0, w: 1920, h: 1080 }, 1, 0);
     }
     ctx.restore();
     return { anims: Array.from(animsUsed.values()), missing: Array.from(missing) };
@@ -297,8 +602,18 @@ RS.Formats.RawAsst = (() => {
   }
 
   return {
-    msgpack, headerInfo, parseMetaPrefix, parse, loadMetaFromRef,
+    msgpack, cbor, readDgui, dguiTextureInfo, headerInfo, parseMetaPrefix, parse, loadMetaFromRef,
     textureSpec, decodeTexture,
-    normalizeRef, refs, imageSourceOf, animationSources, layoutRect, renderUiScene, layoutTree
+    normalizeRef, refs, imageSourceOf, animationSources, layoutRect, drawNineSlice, renderUiScene, layoutTree,
+    framePath(f) {
+      return normalizeRef(typeof f === "string" ? f : (f && (f.path || (f.texture && f.texture.lastKnownPath))) || "");
+    },
+    frameRect(f) {
+      if (!f || typeof f !== "object") return null;
+      const r = f.sourceRect || f.rect;
+      if (!r) return null;
+      const x = Number(r.x), y = Number(r.y), w = Number(r.width != null ? r.width : r.w), h = Number(r.height != null ? r.height : r.h);
+      return [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0 ? { x, y, width: w, height: h } : null;
+    }
   };
 })();

@@ -1,11 +1,16 @@
 /* RS_Viewer — RAWASST .asset ビューア ページロジック
-   texture / animation_texture / ui を遅延読込 (メタは先頭スライス、画素は表示時に読込) で閲覧する。 */
+   texture / animation_texture / ui / sprite_collection / 旧 dgui テクスチャ を遅延読込
+   (メタは先頭スライス、画素は表示時に読込) で閲覧する。 */
 (() => {
   "use strict";
   const { $, el, clear, fmtBytes, fmtInt, debounce, clamp } = RS.DOM;
   const RA = RS.Formats.RawAsst;
+  const SC = RS.Formats.SprColl;
   const TW = 220, TH = 165;
-  const TYPE_LABEL = { texture: "テクスチャ", animation_texture: "アニメーション", ui: "UIシーン" };
+  const TYPE_LABEL = {
+    texture: "テクスチャ", animation_texture: "アニメーション", ui: "UIシーン",
+    sprite_collection: "スプライトコレクション", legacy_ui: "旧UI (CBOR)"
+  };
 
   function makeCache(budget) {
     return {
@@ -26,6 +31,7 @@
     files: new Map(), order: [], cards: [], filtered: [], query: "", category: "all", page: 1, pageSize: 48,
     thumbs: null, busy: false, savedScrollY: 0,
     texSmall: makeCache(64 * 1024 * 1024), texFull: makeCache(320 * 1024 * 1024), texPending: new Map(),
+    objCache: makeCache(96 * 1024 * 1024), objPending: new Map(),
     vp: null, stage: null
   };
   const els = {};
@@ -133,22 +139,28 @@
         }
         const meta = await RA.loadMetaFromRef(entry.ref);
         entry.version = meta.version; entry.meta = meta.meta; entry.type = meta.type;
+        entry.legacyDgui = !!meta.legacyDgui;
         entry.payloadOffset = meta.payloadOffset; entry.payloadLength = meta.payloadLength;
         if (meta.type === "texture") {
           entry.spec = RA.textureSpec({ meta: meta.meta, bytes: { length: meta.payloadLength } });
         } else if (meta.type === "animation_texture" || meta.type === "ui") {
           if (meta.payloadLength > 0) {
             const raw = await entry.ref.read(meta.payloadOffset, meta.payloadOffset + meta.payloadLength);
-            const payload = RA.msgpack(new Uint8Array(raw));
+            const payload = (meta.encoding === "cbor" ? RA.cbor : RA.msgpack)(new Uint8Array(raw));
             if (meta.type === "animation_texture") {
               const frames = Array.isArray(payload && payload.frames) ? payload.frames : [];
+              const list = frames.map(f => {
+                const path = RA.framePath(f);
+                return path ? { path, rect: RA.frameRect(f) } : null;
+              }).filter(Boolean);
               entry.anim = {
-                frames: frames.map(f => RA.normalizeRef(f && f.texture && f.texture.lastKnownPath || "")).filter(Boolean),
+                frames: list.map(x => x.path), rects: list.map(x => x.rect),
                 frameRate: Number(payload && payload.frameRate) || 10, payload
               };
             } else entry.uiRoot = payload;
           } else entry.error = "ペイロードが空です";
         }
+        // sprite_collection (v2 / 旧 dgui SPRCOLL) と legacy_ui はここではペイロードを読まない
         ok++;
       } catch (ex) { entry.error = String(ex.message || ex); err++; }
       state.files.set(key, entry); state.order.push(key);
@@ -169,6 +181,7 @@
     state.files.clear(); state.order = []; state.cards = []; state.filtered = [];
     state.query = ""; state.category = "all"; state.page = 1;
     state.texSmall.clear(); state.texFull.clear(); state.texPending.clear();
+    state.objCache.clear(); state.objPending.clear();
     els.searchInput.value = "";
     els.stageSection.hidden = true; els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden");
     clear(els.grid); clear(els.categoryChips);
@@ -190,6 +203,8 @@
     if (e.type === "texture") return RS.UI.badgeEl("テクスチャ", "bimg");
     if (e.type === "animation_texture") return RS.UI.badgeEl("アニメーション", "bc4");
     if (e.type === "ui") return RS.UI.badgeEl("UIシーン", "bsd");
+    if (e.type === "sprite_collection") return RS.UI.badgeEl("スプライト", "basset");
+    if (e.type === "legacy_ui") return RS.UI.badgeEl("旧UI", "bplain");
     return RS.UI.badgeEl(e.type || "不明", "bplain");
   }
 
@@ -268,22 +283,57 @@
     const norm = RA.normalizeRef(refPath);
     if (!norm) return null;
     if (state.files.has(norm)) return norm;
-    const suffix = "/" + norm;
-    for (const k of state.files.keys()) if (k.endsWith(suffix)) return k;
-    const base = norm.split("/").pop();
+    const normLower = norm.toLowerCase();
+    for (const k of state.files.keys()) if (k.toLowerCase() === normLower) return k;
+    const suffix = "/" + normLower;
+    for (const k of state.files.keys()) if (k.toLowerCase().endsWith(suffix)) return k;
+    const base = norm.split("/").pop().toLowerCase();
     let found = null, count = 0;
-    for (const k of state.files.keys()) { if (k === base || k.endsWith("/" + base)) { found = k; count++; } }
-    return count === 1 ? found : null;
+    for (const k of state.files.keys()) { const kl = k.toLowerCase(); if (kl === base || kl.endsWith("/" + base)) { found = k; count++; } }
+    if (count === 1) return found;
+    // 文字化けした非 ASCII ファイル名 (例: CP949 名が CP932 として展開されたもの) の救済。
+    // 同じディレクトリ内で、非 ASCII 部分をワイルドカードにした名前が一意に一致する場合だけ採用する。
+    if (/[^\x00-\x7f]/.test(norm)) {
+      const slash = norm.lastIndexOf("/");
+      const dir = slash >= 0 ? norm.slice(0, slash).toLowerCase() : "";
+      const baseRaw = norm.slice(slash + 1);
+      const rxSrc = baseRaw.split(/([^\x00-\x7f]+)/).map(part =>
+        /[^\x00-\x7f]/.test(part) ? "[\\s\\S]*?" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      ).join("");
+      let rx = null;
+      try { rx = new RegExp("^" + rxSrc + "$", "i"); } catch (e) { rx = null; }
+      if (rx) {
+        const hits = [];
+        for (const k of state.files.keys()) {
+          const kl = k.toLowerCase();
+          if (dir) {
+            if (!kl.startsWith(dir + "/")) continue;
+            if (kl.slice(dir.length + 1).includes("/")) continue;
+          }
+          const kb = k.split("/").pop();
+          if (rx.test(kb)) hits.push(k);
+        }
+        if (hits.length === 1) return hits[0];
+      }
+    }
+    return null;
   }
 
   function thumbScaleForSpec(spec) { return Math.max(0.02, Math.min(1, 440 / Math.max(spec.width, spec.height))); }
+  function frameScaleForRect(rect, spec) {
+    const m = rect ? Math.max(rect.width, rect.height) : Math.max(spec.width, spec.height);
+    return Math.max(0.02, Math.min(1, 440 / Math.max(1, m)));
+  }
+  function rectKey(rect) {
+    return rect ? "|r" + rect.x + "," + rect.y + "," + rect.width + "," + rect.height : "";
+  }
 
-  async function getTextureCanvas(path, scale, kind) {
+  async function getTextureCanvas(path, scale, kind, rect) {
     const e = state.files.get(path);
     if (!e || e.error || e.type !== "texture") return null;
     const s = Math.max(0.01, Math.min(1, scale));
-    const cache = kind === "full" ? state.texFull : state.texSmall;
-    const key = path + "|" + s.toFixed(3);
+    const cache = (kind === "full" && !rect) ? state.texFull : state.texSmall;
+    const key = path + "|" + s.toFixed(3) + rectKey(rect);
     const hit = cache.get(key);
     if (hit) return hit.canvas;
     const pkey = kind + "|" + key;
@@ -292,7 +342,7 @@
       const buf = await e.ref.readFull();
       const asset = RA.parse(buf);
       if (asset.type !== "texture") throw new Error("テクスチャではありません: " + path);
-      const res = RA.decodeTexture(asset, { scale: s });
+      const res = RA.decodeTexture(asset, { scale: s, rect: rect || undefined });
       cache.put(key, res.canvas, res.dispW * res.dispH * 4);
       return res.canvas;
     })();
@@ -304,8 +354,49 @@
     const p = resolvePath(ref);
     const e = p ? state.files.get(p) : null;
     if (!e || e.error || e.type !== "animation_texture") return null;
-    if (!e.anim) return { frames: [], frameRate: 10, path: p };
-    return { frames: e.anim.frames.slice(), frameRate: e.anim.frameRate, path: p };
+    if (!e.anim) return { frames: [], rects: [], frameRate: 10, path: p };
+    return { frames: e.anim.frames.slice(), rects: (e.anim.rects || []).slice(), frameRate: e.anim.frameRate, path: p };
+  }
+
+  // ---- sprite_collection (SPRCOLL) --------------------------------------------------------
+  function getCollection(path) {
+    const e = state.files.get(path);
+    if (!e || e.error || e.type !== "sprite_collection") return Promise.resolve(null);
+    if (!e._collPromise) {
+      e._collPromise = (async () => {
+        const coll = await SC.parseFromRef(e.ref, e.payloadOffset, e.payloadLength);
+        e.spriteCount = coll.n; e.collection = coll;
+        return coll;
+      })().catch(err => { e._collPromise = null; throw err; });
+    }
+    return e._collPromise;
+  }
+
+  async function getObjectCanvas(collectionRef, objectGuid) {
+    const p = resolvePath(collectionRef);
+    const e = p ? state.files.get(p) : null;
+    if (!e || e.error || e.type !== "sprite_collection") return null;
+    let coll; try { coll = await getCollection(p); } catch (err) { return null; }
+    const ent = SC.findEntry(coll, objectGuid);
+    if (!ent) return null;
+    const key = p + "|obj|" + ent.i;
+    const hit = state.objCache.get(key);
+    if (hit) return hit.canvas;
+    if (state.objPending.has(key)) return await state.objPending.get(key);
+    const pr = (async () => {
+      const res = await SC.entryCanvas(coll, ent);
+      state.objCache.put(key, res.canvas, Math.max(1, res.width * res.height * 4));
+      return res.canvas;
+    })();
+    state.objPending.set(key, pr);
+    try { return await pr; } catch (err) { return null; } finally { state.objPending.delete(key); }
+  }
+
+  async function getUiRootPayload(refPath) {
+    const p = resolvePath(refPath);
+    const e = p ? state.files.get(p) : null;
+    if (!e || e.error || e.type !== "ui" || !e.uiRoot) return null;
+    return e.uiRoot;
   }
 
   function combinedRoots(path) {
@@ -331,11 +422,13 @@
     const res = await RA.renderUiScene(roots, ctx, {
       scale, frameIndex, smooth: true,
       getAnim: async ref => getAnimForScene(ref),
-      getTex: async ref => {
+      getTex: async (ref, rect) => {
         const p = resolvePath(ref);
         if (!p) return null;
-        try { return await getTextureCanvas(p, scale, kind); } catch (e) { return null; }
-      }
+        try { return await getTextureCanvas(p, scale, kind, rect || null); } catch (e) { return null; }
+      },
+      getObject: async (ref, guid) => await getObjectCanvas(ref, guid),
+      getUiRoot: async ref => await getUiRootPayload(ref)
     });
     return { canvas, anims: res.anims, missing: res.missing, roots };
   }
@@ -435,7 +528,9 @@
               if (!frames.length) { if (cv.isConnected) RS.Pixels.drawText(cv, "フレームなし"); return; }
               const fp = resolvePath(frames[0]); const fe = fp ? state.files.get(fp) : null;
               if (!fe || fe.error || fe.type !== "texture") { if (cv.isConnected) RS.Pixels.drawText(cv, "参照テクスチャ未選択"); return; }
-              const tex = await getTextureCanvas(fp, thumbScaleForSpec(fe.spec), "small");
+              const rect = myEntry.anim && myEntry.anim.rects ? myEntry.anim.rects[0] : null;
+              const tex = await getTextureCanvas(fp, frameScaleForRect(rect, fe.spec), "small", rect);
+              if (!tex) throw new Error("no texture");
               if (!cv.isConnected) return;
               const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
               RS.Pixels.drawFit(g, tex, TW, TH, { padding: 10, maxScale: 4 });
@@ -445,6 +540,18 @@
               const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
               RS.Pixels.drawFit(g, res.canvas, TW, TH, { padding: 4, maxScale: 4 });
               if (res.missing.length) drawTag(g, "参照未選択 " + res.missing.length, TW, TH);
+            } else if (myEntry.type === "sprite_collection") {
+              const coll = await getCollection(myEntry.path).catch(() => null);
+              if (!coll || !coll.entries.length) { if (cv.isConnected) RS.Pixels.drawText(cv, "スプライトなし"); return; }
+              let pick = null;
+              for (const s of coll.entries) { if (s.w > 0 && s.h > 0 && s.w * s.h <= 256 * 256) { pick = s; break; } }
+              if (!pick) pick = coll.entries.reduce((a, b) => (a.w * a.h <= b.w * b.h ? a : b));
+              const res = await SC.entryCanvas(coll, pick);
+              if (!cv.isConnected) return;
+              const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
+              RS.Pixels.drawFit(g, res.canvas, TW, TH, { padding: 10, maxScale: 4 });
+            } else if (myEntry.type === "legacy_ui") {
+              if (cv.isConnected) RS.Pixels.drawText(cv, "旧UI (CBOR)");
             } else {
               if (cv.isConnected) RS.Pixels.drawText(cv, "プレビュー未対応");
             }
@@ -622,13 +729,49 @@
         try {
           const fp = resolvePath(ref); const fe = fp ? state.files.get(fp) : null;
           if (!fe || fe.error || fe.type !== "texture") { if (cv.isConnected) RS.Pixels.drawText(cv, "未選択", "#9a6410"); return; }
-          const tex = await getTextureCanvas(fp, Math.min(1, 200 / Math.max(fe.spec.width, fe.spec.height)), "small");
+          const rect = st.frameRects && st.frameRects[i] ? st.frameRects[i] : null;
+          const fScale = Math.min(1, 200 / Math.max(1, rect ? Math.max(rect.width, rect.height) : Math.max(fe.spec.width, fe.spec.height)));
+          const tex = await getTextureCanvas(fp, fScale, "small", rect);
+          if (!tex) throw new Error("no texture");
           if (!cv.isConnected) return;
           const g = cv.getContext("2d"); g.clearRect(0, 0, 86, 68);
           RS.Pixels.drawFit(g, tex, 86, 68, { padding: 4, maxScale: 4 });
         } catch (err) { if (cv.isConnected) RS.Pixels.drawText(cv, "失敗", "#b3261e"); }
       });
     });
+  }
+
+  async function showSpriteCollectionStage(st, my) {
+    let coll;
+    try { coll = await getCollection(st.path); }
+    catch (err) { if (state.stage === st) { setStageMsg("読込失敗: " + (err.message || err), true); renderStageInfo(st, null); } return; }
+    if (state.stage !== st || my !== st.seq) return;
+    if (!coll || !coll.entries.length) { setStageMsg("スプライトがありません", true); renderStageInfo(st, null); return; }
+    const usable = coll.entries.filter(s => s.w > 0 && s.h > 0);
+    const small = usable.filter(s => s.w * s.h <= 512 * 512);
+    const chosen = (small.length ? small : usable.slice().sort((a, b) => a.w * a.h - b.w * b.h)).slice(0, 48);
+    const cols = Math.min(8, Math.max(1, chosen.length)), rows = Math.ceil(chosen.length / cols), cell = 128;
+    const canvas = RS.Pixels.createCanvas(cols * cell, Math.max(1, rows) * cell);
+    const g = canvas.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.fillStyle = "#2e323a"; g.fillRect(0, 0, canvas.width, canvas.height);
+    let drawn = 0;
+    for (let i = 0; i < chosen.length; i++) {
+      try {
+        const res = await SC.entryCanvas(coll, chosen[i]);
+        const cx = (i % cols) * cell, cy = Math.floor(i / cols) * cell;
+        g.save(); g.translate(cx, cy);
+        RS.Pixels.drawFit(g, res.canvas, cell, cell, { maxScale: 4, padding: 8 });
+        g.restore();
+        drawn++;
+      } catch (e) { /* skip broken sprite */ }
+      if (state.stage !== st || my !== st.seq) return;
+    }
+    st.sheetInfo = { total: coll.n, shown: chosen.length, drawn };
+    st.shownOnce = true;
+    setStageMsg("スプライトコレクション: " + fmtInt(coll.n) + " 件中 " + drawn + " 件を抜粋表示", true, true);
+    updateStageIndicators(st);
+    renderStageInfo(st, null);
+    state.vp.setContent({ source: canvas, width: canvas.width, height: canvas.height });
   }
 
   async function loadStageInitial(st) {
@@ -646,6 +789,7 @@
         renderStageInfo(st, null);
       } else if (st.type === "animation_texture") {
         st.frames = st.entry.anim ? st.entry.anim.frames.slice() : [];
+        st.frameRects = st.entry.anim && st.entry.anim.rects ? st.entry.anim.rects.slice() : [];
         updateStageIndicators(st);
         buildFilmstrip(st);
         renderStageInfo(st, null);
@@ -657,6 +801,11 @@
         updateStageIndicators(st);
         renderStageInfo(st, null);
         await showStageFrame(st);
+      } else if (st.type === "sprite_collection") {
+        await showSpriteCollectionStage(st, my);
+      } else if (st.type === "legacy_ui") {
+        setStageMsg("旧 CBOR 形式の UI Asset はプレビュー未対応です", true);
+        renderStageInfo(st, null);
       } else {
         setStageMsg("この Asset 種別のプレビューは未対応です: " + st.type, true);
         renderStageInfo(st, null);
@@ -681,6 +830,7 @@
         const idx = ((st.frameIndex % frames.length) + frames.length) % frames.length;
         st.frameIndex = idx;
         const frameRef = frames[idx];
+        const frameRect = st.frameRects && st.frameRects[idx] ? st.frameRects[idx] : null;
         const fp = resolvePath(frameRef);
         const fe = fp ? state.files.get(fp) : null;
         if (!fe || fe.error || fe.type !== "texture") {
@@ -688,7 +838,8 @@
           state.vp.setContent(null); st.shownOnce = false;
           updateStageIndicators(st); updateDynRefs(st, [frameRef]); return;
         }
-        const tex = await getTextureCanvas(fp, 1, "full");
+        const tex = await getTextureCanvas(fp, 1, "full", frameRect);
+        if (!tex) throw new Error("参照テクスチャを読み込めません: " + frameRef);
         if (state.stage !== st || my !== st.showSeq) return;
         setStageMsg(null, false);
         const content = { source: tex, width: tex.width, height: tex.height };
@@ -767,7 +918,7 @@
     st.dynFrameEl = null; st.dynRefsEl = null; st._dynRefsKey = null;
     const spec = e.spec;
     const filePairs = [
-      ["パス", e.path], ["種別", typeLabelOf(e)], ["RAWASST", "v" + e.version], ["ファイルサイズ", fmtBytes(e.size)],
+      ["パス", e.path], ["種別", typeLabelOf(e)], ["RAWASST", "v" + e.version + (e.legacyDgui ? " (CBOR)" : "")], ["ファイルサイズ", fmtBytes(e.size)],
       ["メタ", fmtInt(e.payloadOffset) + " B から " + fmtInt(e.payloadLength) + " B のペイロード"]
     ];
     if (e.meta && e.meta.fileName) filePairs.push(["fileName (meta)", e.meta.fileName]);
@@ -778,7 +929,7 @@
         ["サイズ", spec.width + " × " + spec.height + " px"],
         ["エンコード", spec.encoding], ["フォーマット", spec.format],
         ["アルファ", spec.alphaMode || "—"], ["画素データ", fmtBytes(e.payloadLength)]
-      ]), el("div", { class: "rs-info-note", text: spec.alphaMode === "Premultiplied" ? "Premultiplied BGRA8 を非乗算 (straight alpha) に変換して表示しています。" : "raw_bgra8 をそのまま RGBA に並べ替えて表示しています。" })));
+      ]), el("div", { class: "rs-info-note", text: (e.legacyDgui ? "旧 CBOR 形式の BGRA8 テクスチャとして読み込んでいます。" : "") + (spec.alphaMode === "Premultiplied" ? "Premultiplied BGRA8 を非乗算 (straight alpha) に変換して表示しています。" : "raw_bgra8 をそのまま RGBA に並べ替えて表示しています。") })));
     } else if (st.type === "animation_texture") {
       const frames = st.frames || [];
       const dyn = el("dd", { text: frameDescription(st) });
@@ -850,6 +1001,14 @@
       if (!ul.children.length) ul.appendChild(el("li", { class: "rs-small rs-muted", text: "要素なし" }));
       treeCard.appendChild(ul);
       els.stageInfo.appendChild(treeCard);
+    } else if (st.type === "sprite_collection") {
+      const info = st.sheetInfo || { total: 0, shown: 0, drawn: 0 };
+      els.stageInfo.appendChild(infoCard("スプライトコレクション", null, kvList([
+        ["収録スプライト", info.total ? fmtInt(info.total) + " 件" : "読込中"],
+        ["表示", info.shown ? fmtInt(info.drawn) + " / " + fmtInt(info.shown) + " 件（抜粋）" : "—"]
+      ]), el("div", { class: "rs-info-note", text: "小型のスプライトを優先して最大48件を一覧表示しています。全件の一覧・個別拡大は今後の対応です。" })));
+    } else if (st.type === "legacy_ui") {
+      els.stageInfo.appendChild(infoCard("旧UI (CBOR)", null, el("div", { class: "rs-info-note", text: "旧 CBOR 形式の UI Asset です。現在のビューアではプレビュー未対応です。" })));
     } else {
       els.stageInfo.appendChild(infoCard("プレビュー", null, el("div", { class: "rs-info-note", text: "type=" + JSON.stringify(e.type) + " は未対応です。" })));
     }
