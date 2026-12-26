@@ -132,6 +132,9 @@
 .rs-stage-title-main { font-size: 16px; font-weight: 800; overflow-wrap: anywhere; }
 .rs-stage-file { font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
 .rs-stage-pos { margin-left: auto; font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rs-stage-toggles { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.rs-stage-toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(200, 68, 45, .22); }
+.rs-stage-toggle[aria-pressed="true"]:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
 
 .rs-stage-canvas-wrap {
   position: relative; height: clamp(340px, 58vh, 660px);

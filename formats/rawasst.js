@@ -605,6 +605,90 @@ RS.Formats.RawAsst = (() => {
     return out;
   }
 
+  const DETAIL_OVERLAY_RE = /^.+?_Details_Area/i;
+  function isDetailOverlay(node) {
+    return !!(node && typeof node.name === "string" && DETAIL_OVERLAY_RE.test(node.name));
+  }
+  function hasDetailOverlay(roots) {
+    const list = Array.isArray(roots) ? roots : [roots];
+    let found = false;
+    function walk(n) {
+      if (found || !n || typeof n !== "object" || Array.isArray(n)) return;
+      if (isDetailOverlay(n)) { found = true; return; }
+      if (Array.isArray(n.children)) for (const c of n.children) walk(c);
+    }
+    for (const r of list) walk(r);
+    return found;
+  }
+
+  function uiColorParts(c, fallbackAlpha) {
+    const conv = v => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 255;
+      return Math.max(0, Math.min(255, Math.round(n <= 1 ? n * 255 : n)));
+    };
+    const a = c && typeof c.a === "number" ? c.a : (fallbackAlpha == null ? 1 : fallbackAlpha);
+    return { r: conv(c && c.r), g: conv(c && c.g), b: conv(c && c.b), a: Math.max(0, Math.min(1, a)) };
+  }
+
+  function wrapUiText(ctx, text, maxW) {
+    if (!(maxW > 0) || ctx.measureText(text).width <= maxW) return [text];
+    const lines = [];
+    let cur = "";
+    for (const ch of Array.from(text)) {
+      const next = cur + ch;
+      if (cur && ctx.measureText(next).width > maxW) { lines.push(cur); cur = ch; }
+      else cur = next;
+    }
+    if (cur || !lines.length) lines.push(cur);
+    return lines;
+  }
+
+  function drawUiText(ctx, rect, t, color, alpha) {
+    if (!t || typeof t !== "object" || !(rect.w > 0) || !(rect.h > 0) || alpha <= 0) return;
+    const content = t.content == null ? "" : String(t.content);
+    if (!content.trim()) return;
+    const fontSize = Number(t.fontSize) > 0 ? Number(t.fontSize) : 12;
+    const weight = Number(t.fontWeight) || 400;
+    const family = String(t.fontFamily || "sans-serif").replace(/["\\]/g, "");
+    const c = uiColorParts(color, 1);
+    if (c.a <= 0) return;
+    const lineH = fontSize * 1.25;
+    ctx.save();
+    ctx.font = weight + " " + fontSize + "px \"" + family + "\", \"Malgun Gothic\", \"Gulim\", \"Noto Sans KR\", \"Yu Gothic UI\", sans-serif";
+    if ("letterSpacing" in ctx) ctx.letterSpacing = Math.max(0, Number(t.letterSpacing) || 0) + "px";
+    ctx.textBaseline = "top";
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha * c.a));
+    ctx.fillStyle = "rgb(" + c.r + "," + c.g + "," + c.b + ")";
+    const lines = [];
+    for (const para of content.split(/\r?\n/)) {
+      if (t.wrap && rect.w > 0) lines.push(...wrapUiText(ctx, para, rect.w));
+      else lines.push(para);
+    }
+    const totalH = lines.length * lineH;
+    let y = rect.y;
+    if (t.verticalAlignment === "Center") y = rect.y + (rect.h - totalH) / 2;
+    else if (t.verticalAlignment === "Bottom") y = rect.y + rect.h - totalH;
+    const outline = t.outline && typeof t.outline === "object" ? t.outline : null;
+    if (outline && outline.enabled) {
+      const oc = uiColorParts(outline.color || { r: 0, g: 0, b: 0, a: 1 }, 1);
+      ctx.strokeStyle = "rgba(" + oc.r + "," + oc.g + "," + oc.b + "," + oc.a.toFixed(3) + ")";
+      ctx.lineWidth = Math.max(0.5, Number(outline.width) || 1);
+      ctx.lineJoin = "round";
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const lw = ctx.measureText(line).width;
+      let x = rect.x;
+      if (t.horizontalAlignment === "Center") x = rect.x + (rect.w - lw) / 2;
+      else if (t.horizontalAlignment === "Right") x = rect.x + rect.w - lw;
+      if (outline && outline.enabled) ctx.strokeText(line, x, y);
+      ctx.fillText(line, x, y);
+      y += lineH;
+    }
+    ctx.restore();
+  }
+
   // 1920x1080 UI scene rendering.
   //   opts: { scale (canvas pixels per logical px), frameIndex,
   //           getAnim(refPath) -> Promise<{frames:[paths|{path,rect}], rects?:[rect], frameRate}|null>,
@@ -616,6 +700,8 @@ RS.Formats.RawAsst = (() => {
     const o = opts || {};
     const scale = o.scale || 1, frameIndex = o.frameIndex || 0;
     const missing = new Set(), animsUsed = new Map();
+    const showText = o.showText === true;
+    const showDetails = o.showDetails === true;
     const zOf = n => ((n && n.canvasSlot && Number(n.canvasSlot.zOrder)) || 0);
     const kidsOf = node => (node && Array.isArray(node.children) ? node.children : [])
       .filter(c => c && typeof c === "object" && !Array.isArray(c));
@@ -627,6 +713,7 @@ RS.Formats.RawAsst = (() => {
 
     async function paintNode(node, rect, baseAlpha, depth) {
       if (!node || typeof node !== "object" || node.hidden === true || node.collapsed === true) return;
+      if (!showDetails && isDetailOverlay(node)) return;
       const r0 = { x: rect.x, y: rect.y, w: Math.max(0, rect.w), h: Math.max(0, rect.h) };
       const r = node.type === "SizeBox" ? sizeBoxRect(node, r0) : r0;
       const na = node.color && typeof node.color.a === "number" ? Math.max(0, Math.min(1, node.color.a)) : 1;
@@ -671,6 +758,17 @@ RS.Formats.RawAsst = (() => {
             else ctx.drawImage(img, r.x, r.y, r.w, r.h);
             ctx.globalAlpha = 1;
           } else if (!img && missKey) missing.add(missKey);
+        }
+      }
+
+      if (showText && alpha > 0) {
+        if (node.type === "Text") {
+          drawUiText(ctx, r, node.text, node.color, alpha);
+        } else if (node.type === "Button" && node.button && node.button.label) {
+          const b = node.button, pad = b.contentPadding || {};
+          const pl = Number(pad.Left) || 0, pt = Number(pad.Top) || 0, pr = Number(pad.Right) || 0, pb = Number(pad.Bottom) || 0;
+          const lr = { x: r.x + pl, y: r.y + pt, w: Math.max(0, r.w - pl - pr), h: Math.max(0, r.h - pt - pb) };
+          drawUiText(ctx, lr, b.label, b.labelColor || node.color, alpha);
         }
       }
 
@@ -759,7 +857,7 @@ RS.Formats.RawAsst = (() => {
   return {
     msgpack, cbor, readDgui, dguiTextureInfo, headerInfo, parseMetaPrefix, parse, loadMetaFromRef,
     textureSpec, decodeTexture,
-    normalizeRef, refs, imageSourceOf, animationSources, layoutRect, drawNineSlice, renderUiScene, layoutTree,
+    normalizeRef, refs, imageSourceOf, animationSources, hasDetailOverlay, layoutRect, drawNineSlice, renderUiScene, layoutTree,
     framePath(f) {
       return normalizeRef(typeof f === "string" ? f : (f && (f.path || (f.texture && f.texture.lastKnownPath))) || "");
     },

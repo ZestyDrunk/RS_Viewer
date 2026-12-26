@@ -32,7 +32,7 @@
     thumbs: null, busy: false, savedScrollY: 0,
     texSmall: makeCache(64 * 1024 * 1024), texFull: makeCache(320 * 1024 * 1024), texPending: new Map(),
     objCache: makeCache(96 * 1024 * 1024), objPending: new Map(),
-    vp: null, stage: null, playMode: false
+    vp: null, stage: null, playMode: false, textMode: false, detailsMode: false
   };
   const els = {};
 
@@ -41,7 +41,7 @@
      "catalogSection", "summaryStats", "btnAddAsset", "btnAddFolder", "btnClear", "searchInput", "categoryChips",
      "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageTitle", "stageSub", "assetStageWrap", "assetCanvas", "assetMsg",
-     "stageNavPrev", "stageNavNext",
+     "stageNavPrev", "stageNavNext", "btnToggleText", "btnToggleDetails",
      "btnZoomOut", "btnZoomIn", "btnFit", "zoomLabel", "animGroup", "btnPlay", "btnPrevFrame", "frameLabel", "btnNextFrame",
      "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo"].forEach(id => { els[id] = $(id); });
     state.thumbs = new RS.Thumbs();
@@ -57,6 +57,16 @@
     els.btnBack.addEventListener("click", requestBackFromStage);
     els.stageNavPrev.addEventListener("click", () => navigateStage(-1));
     els.stageNavNext.addEventListener("click", () => navigateStage(1));
+    els.btnToggleText.addEventListener("click", () => {
+      state.textMode = !state.textMode;
+      updateStageToggles(state.stage);
+      if (state.stage && state.stage.type === "ui") showStageFrame(state.stage);
+    });
+    els.btnToggleDetails.addEventListener("click", () => {
+      state.detailsMode = !state.detailsMode;
+      updateStageToggles(state.stage);
+      if (state.stage && state.stage.type === "ui") showStageFrame(state.stage);
+    });
     // ブラウザ / マウスの「戻る」でページを離れず、詳細ステージを閉じて一覧へ戻る
     window.addEventListener("popstate", onHistoryPop);
     try { history.replaceState({ rsView: "assetCatalog" }, ""); } catch (e) { /* 履歴が使えない環境では無視 */ }
@@ -418,13 +428,39 @@
     return [e.uiRoot];
   }
 
-  async function renderUiToCanvas(path, frameIndex, scale, kind) {
+  function cropCanvasAlpha(canvas) {
+    const w = canvas.width, h = canvas.height;
+    if (!w || !h) return canvas;
+    let data;
+    try { data = canvas.getContext("2d").getImageData(0, 0, w, h).data; } catch (e) { return canvas; }
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      const row = y * w * 4;
+      for (let x = 0; x < w; x++) {
+        if (data[row + x * 4 + 3] !== 0) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return canvas;
+    if (minX === 0 && minY === 0 && maxX === w - 1 && maxY === h - 1) return canvas;
+    const cw = maxX - minX + 1, ch = maxY - minY + 1;
+    const out = RS.Pixels.createCanvas(cw, ch);
+    out.getContext("2d").drawImage(canvas, minX, minY, cw, ch, 0, 0, cw, ch);
+    return out;
+  }
+
+  async function renderUiToCanvas(path, frameIndex, scale, kind, crop) {
     const roots = combinedRoots(path);
     const w = Math.max(1, Math.round(1920 * scale)), h = Math.max(1, Math.round(1080 * scale));
     const canvas = RS.Pixels.createCanvas(w, h);
     const ctx = canvas.getContext("2d");
     const res = await RA.renderUiScene(roots, ctx, {
       scale, frameIndex, smooth: true,
+      showText: state.textMode, showDetails: state.detailsMode,
       getAnim: async ref => getAnimForScene(ref),
       getTex: async (ref, rect) => {
         const p = resolvePath(ref);
@@ -434,7 +470,8 @@
       getObject: async (ref, guid) => await getObjectCanvas(ref, guid),
       getUiRoot: async ref => await getUiRootPayload(ref)
     });
-    return { canvas, anims: res.anims, missing: res.missing, roots };
+    const out = crop ? cropCanvasAlpha(canvas) : canvas;
+    return { canvas: out, width: out.width, height: out.height, anims: res.anims, missing: res.missing, roots };
   }
 
   async function computeUiAnimInfo(roots) {
@@ -539,7 +576,7 @@
               const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
               RS.Pixels.drawFit(g, tex, TW, TH, { padding: 10, maxScale: 4 });
             } else if (myEntry.type === "ui") {
-              const res = await renderUiToCanvas(myEntry.path, 0, 0.25, "small");
+              const res = await renderUiToCanvas(myEntry.path, 0, 0.25, "small", true);
               if (!cv.isConnected) return;
               const g = cv.getContext("2d"); g.clearRect(0, 0, TW, TH);
               RS.Pixels.drawFit(g, res.canvas, TW, TH, { padding: 4, maxScale: 4 });
@@ -596,6 +633,19 @@
     }
   }
 
+  function updateStageToggles(st) {
+    const isUi = !!(st && st.type === "ui");
+    els.btnToggleText.hidden = !isUi;
+    els.btnToggleText.setAttribute("aria-pressed", state.textMode ? "true" : "false");
+    let hasDetails = false;
+    if (isUi) {
+      const roots = st.roots && st.roots.length ? st.roots : (st.entry && st.entry.uiRoot ? [st.entry.uiRoot] : []);
+      hasDetails = roots.length > 0 && RA.hasDetailOverlay(roots);
+    }
+    els.btnToggleDetails.hidden = !hasDetails;
+    els.btnToggleDetails.setAttribute("aria-pressed", state.detailsMode ? "true" : "false");
+  }
+
   function updateStageNav(st) {
     const list = navigableCards();
     const idx = st ? list.findIndex(c => c.entry.path === st.path) : -1;
@@ -624,6 +674,7 @@
     if (entry.error) { RS.UI.toast(entry.error, "error", 3600); return; }
     const hadStage = !!state.stage;
     const prevHistoryPushed = hadStage ? !!state.stage.historyPushed : false;
+    const prevZoomRatio = (hadStage && state.vp && state.vp.content && state.vp.userAdjusted) ? state.vp.zoomRatio() : null;
     if (!hadStage) state.savedScrollY = window.scrollY;
     stopStagePlayback();
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
@@ -634,10 +685,11 @@
     const st = {
       path, entry, type: entry.type, frameIndex: 0, playing: false, timer: null,
       seq: 0, showSeq: 0, shownOnce: false, filmThumbs: null, filmCards: [], roots: null, animInfo: null,
-      lastMissing: [], dynFrameEl: null, dynRefsEl: null
+      lastMissing: [], dynFrameEl: null, dynRefsEl: null, keepZoomRatio: prevZoomRatio
     };
     state.stage = st;
     updateStageNav(st);
+    updateStageToggles(st);
     // 履歴: 一覧 → 詳細ステージで 1 つ積む。ステージ内で別 Asset を開いたら replaceState。
     const histState = { rsView: "assetStage", path };
     try {
@@ -697,6 +749,8 @@
     setStageMsg(null, false);
     els.stageNavPrev.disabled = true;
     els.stageNavNext.disabled = true;
+    els.btnToggleText.hidden = true;
+    els.btnToggleDetails.hidden = true;
     if (state.vp) state.vp.setContent(null);
     els.stageSection.hidden = true;
     if (state.files.size) renderCatalog(); else { els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden"); }
@@ -820,7 +874,7 @@
     setStageMsg("スプライトコレクション: " + fmtInt(coll.n) + " 件中 " + drawn + " 件を抜粋表示", true, true);
     updateStageIndicators(st);
     renderStageInfo(st, null);
-    state.vp.setContent({ source: canvas, width: canvas.width, height: canvas.height });
+    state.vp.setContent({ source: canvas, width: canvas.width, height: canvas.height }, { zoomRatio: st.keepZoomRatio });
   }
 
   async function loadStageInitial(st) {
@@ -832,7 +886,7 @@
         if (state.stage !== st || my !== st.seq) return;
         setStageMsg(null, false);
         state.vp.fitMax = 6;
-        state.vp.setContent({ source: tex, width: tex.width, height: tex.height });
+        state.vp.setContent({ source: tex, width: tex.width, height: tex.height }, { zoomRatio: st.keepZoomRatio });
         st.shownOnce = true;
         updateStageIndicators(st);
         renderStageInfo(st, null);
@@ -845,6 +899,7 @@
         await showStageFrame(st);
       } else if (st.type === "ui") {
         st.roots = combinedRoots(st.path);
+        updateStageToggles(st);
         st.animInfo = await computeUiAnimInfo(st.roots);
         if (state.stage !== st || my !== st.seq) return;
         updateStageIndicators(st);
@@ -893,7 +948,7 @@
         if (state.stage !== st || my !== st.showSeq) return;
         setStageMsg(null, false);
         const content = { source: tex, width: tex.width, height: tex.height };
-        if (!st.shownOnce) { state.vp.setContent(content); st.shownOnce = true; }
+        if (!st.shownOnce) { state.vp.setContent(content, { zoomRatio: st.keepZoomRatio }); st.shownOnce = true; }
         else state.vp.replaceContent(content);
         updateStageIndicators(st);
         updateDynFrameOnly(st);
@@ -901,13 +956,13 @@
         const total = Math.max(1, st.animInfo ? st.animInfo.maxFrames : 1);
         const idx = ((st.frameIndex % total) + total) % total;
         st.frameIndex = idx;
-        const res = await renderUiToCanvas(st.path, idx, 1, "full");
+        const res = await renderUiToCanvas(st.path, idx, 1, "full", total <= 1);
         if (state.stage !== st || my !== st.showSeq) return;
         st.lastMissing = res.missing;
         if (res.missing.length) setStageMsg("参照ファイル未選択: " + res.missing.length + " 件（Assets フォルダーを開くと解決します）", true, true);
         else setStageMsg(null, false);
-        const content = { source: res.canvas, width: 1920, height: 1080 };
-        if (!st.shownOnce) { state.vp.setContent(content); st.shownOnce = true; }
+        const content = { source: res.canvas, width: res.width, height: res.height };
+        if (!st.shownOnce) { state.vp.setContent(content, { zoomRatio: st.keepZoomRatio }); st.shownOnce = true; }
         else state.vp.replaceContent(content);
         updateStageIndicators(st);
         updateDynRefs(st, res.missing);

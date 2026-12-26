@@ -72,10 +72,37 @@ RS.Viewport = class Viewport {
 
   setBackground(bg) { this.bg = bg; this.draw(); }
 
-  setContent(content) {
+  fitZoom() {
+    const c = this.content;
+    if (!c || this.vw <= 1 || this.vh <= 1) return this.zoom;
+    const z = Math.min((this.vw * this.fitPad) / c.width, (this.vh * this.fitPad) / c.height);
+    return RS.DOM.clamp(z, this.fitMin, this.fitMax);
+  }
+
+  zoomRatio() {
+    if (!this.content) return 1;
+    const fz = this.fitZoom();
+    return fz > 0 ? this.zoom / fz : 1;
+  }
+
+  zoomTo(z) {
+    if (!this.content) return;
+    this.zoom = RS.DOM.clamp(z, this.fitMin, 32);
+    this.panX = 0; this.panY = 0; this.userAdjusted = true;
+    this.draw(); this._notify();
+  }
+
+  setContent(content, opts) {
     this.content = content || null;
     this.panX = 0; this.panY = 0; this.userAdjusted = false;
-    if (this.content) this.fit(); else { this.draw(); this._notify(); }
+    if (!this.content) { this.draw(); this._notify(); return; }
+    this.zoom = this.fitZoom();
+    const ratio = opts && Number(opts.zoomRatio) > 0 ? Number(opts.zoomRatio) : 1;
+    if (ratio !== 1) {
+      this.zoom = RS.DOM.clamp(this.zoom * ratio, this.fitMin, 32);
+      this.userAdjusted = true;
+    }
+    this.draw(); this._notify();
   }
 
   // Swap the displayed image while keeping the user's zoom / pan when possible.
@@ -99,11 +126,7 @@ RS.Viewport = class Viewport {
 
   fit() {
     this.panX = 0; this.panY = 0; this.userAdjusted = false;
-    const c = this.content;
-    if (c && this.vw > 1 && this.vh > 1) {
-      const z = Math.min((this.vw * this.fitPad) / c.width, (this.vh * this.fitPad) / c.height);
-      this.zoom = RS.DOM.clamp(z, this.fitMin, this.fitMax);
-    }
+    if (this.content) this.zoom = this.fitZoom();
     this.draw(); this._notify();
   }
 
