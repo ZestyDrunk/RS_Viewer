@@ -41,6 +41,7 @@
      "catalogSection", "summaryStats", "btnAddAsset", "btnAddFolder", "btnClear", "searchInput", "categoryChips",
      "resultInfo", "grid", "emptyMsg", "pager", "pagerTop",
      "stageSection", "btnBack", "stageBadges", "stageTitle", "stageSub", "assetStageWrap", "assetCanvas", "assetMsg",
+     "stageNavPrev", "stageNavNext",
      "btnZoomOut", "btnZoomIn", "btnFit", "zoomLabel", "animGroup", "btnPlay", "btnPrevFrame", "frameLabel", "btnNextFrame",
      "bgSelect", "filmWrap", "filmSub", "filmStrip", "stageInfo"].forEach(id => { els[id] = $(id); });
     state.thumbs = new RS.Thumbs();
@@ -54,6 +55,8 @@
     RS.UI.wireDrop(els.dropzone, handleDrop);
 
     els.btnBack.addEventListener("click", requestBackFromStage);
+    els.stageNavPrev.addEventListener("click", () => navigateStage(-1));
+    els.stageNavNext.addEventListener("click", () => navigateStage(1));
     // ブラウザ / マウスの「戻る」でページを離れず、詳細ステージを閉じて一覧へ戻る
     window.addEventListener("popstate", onHistoryPop);
     try { history.replaceState({ rsView: "assetCatalog" }, ""); } catch (e) { /* 履歴が使えない環境では無視 */ }
@@ -573,6 +576,47 @@
     m.hidden = false; m.textContent = text; m.classList.toggle("is-soft", !!soft);
   }
 
+  function navigableCards() {
+    return state.filtered.filter(c => c.entry && !c.entry.error);
+  }
+
+  function applyNavButton(btn, target, label, endNote) {
+    if (!btn) return;
+    const enable = !!target;
+    btn.disabled = !enable;
+    if (enable) {
+      const text = label + ": " + target.name;
+      btn.title = text;
+      btn.setAttribute("aria-label", text);
+    } else {
+      const text = label + "（" + endNote + "）";
+      btn.title = text;
+      btn.setAttribute("aria-label", text);
+    }
+  }
+
+  function updateStageNav(st) {
+    const list = navigableCards();
+    const idx = st ? list.findIndex(c => c.entry.path === st.path) : -1;
+    const prev = idx > 0 ? list[idx - 1].entry : null;
+    const next = idx >= 0 && idx + 1 < list.length ? list[idx + 1].entry : null;
+    const endNote = idx < 0 ? "一覧に含まれていません" : null;
+    applyNavButton(els.stageNavPrev, prev, "前へ", endNote || "先頭です");
+    applyNavButton(els.stageNavNext, next, "次へ", endNote || "末尾です");
+    if (st) { st.navIndex = idx; st.navTotal = list.length; }
+  }
+
+  function navigateStage(delta) {
+    const st = state.stage;
+    if (!st) return;
+    const list = navigableCards();
+    const idx = list.findIndex(c => c.entry.path === st.path);
+    if (idx < 0) return;
+    const target = list[idx + delta];
+    if (!target) return;
+    openStage(target.entry.path);
+  }
+
   function openStage(path, opts) {
     const entry = state.files.get(path);
     if (!entry) { RS.UI.toast("参照ファイルがありません: " + path, "error"); return; }
@@ -592,6 +636,7 @@
       lastMissing: [], dynFrameEl: null, dynRefsEl: null
     };
     state.stage = st;
+    updateStageNav(st);
     // 履歴: 一覧 → 詳細ステージで 1 つ積む。ステージ内で別 Asset を開いたら replaceState。
     const histState = { rsView: "assetStage", path };
     try {
@@ -648,6 +693,8 @@
     if (state.stage && state.stage.filmThumbs) state.stage.filmThumbs.reset();
     state.stage = null;
     setStageMsg(null, false);
+    els.stageNavPrev.disabled = true;
+    els.stageNavNext.disabled = true;
     if (state.vp) state.vp.setContent(null);
     els.stageSection.hidden = true;
     if (state.files.size) renderCatalog(); else { els.catalogSection.hidden = true; els.dropSection.hidden = false; els.dropzone.classList.remove("rs-hidden"); }

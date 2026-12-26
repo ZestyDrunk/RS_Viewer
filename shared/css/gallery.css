@@ -340,6 +340,47 @@
 }
 .rs-viewer-stage canvas { width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .rs-viewer-stage canvas.is-dragging { cursor: grabbing; }
+.rs-stage-nav {
+  position: absolute; top: 50%; z-index: 2;
+  width: 46px; height: 46px; padding: 0;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .75);
+  background: rgba(255, 255, 255, .72);
+  color: var(--ink-2);
+  box-shadow: 0 4px 16px rgba(30, 24, 14, .16), 0 0 0 1px rgba(48, 38, 22, .06);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  cursor: pointer; appearance: none;
+  opacity: 0; pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity .16s ease, background .12s, border-color .12s, color .12s, box-shadow .12s, transform .12s ease;
+}
+.rs-stage-nav.is-prev { left: 14px; }
+.rs-stage-nav.is-next { right: 14px; }
+.rs-stage-nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.rs-viewer-stage:hover .rs-stage-nav,
+.rs-stage-nav:not(:disabled):focus-visible { opacity: .42; pointer-events: auto; }
+.rs-viewer-stage:hover .rs-stage-nav:not(:disabled):hover,
+.rs-stage-nav:not(:disabled):focus-visible {
+  opacity: .96;
+  background: rgba(255, 255, 255, .95);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  box-shadow: 0 6px 20px rgba(30, 24, 14, .20), 0 0 0 1px rgba(200, 68, 45, .16);
+}
+.rs-stage-nav:not(:disabled):active { transform: translateY(-50%) scale(.96); }
+.rs-viewer-stage:hover .rs-stage-nav:disabled {
+  opacity: .20;
+  background: rgba(255, 255, 255, .55);
+  border-color: rgba(255, 255, 255, .60);
+  color: #9a9285;
+  box-shadow: 0 2px 8px rgba(30, 24, 14, .08);
+  cursor: default; pointer-events: none;
+}
+@media (hover: none) {
+  .rs-stage-nav { opacity: .40; pointer-events: auto; }
+  .rs-stage-nav:disabled { opacity: .17; pointer-events: none; }
+}
 .rs-viewer-msg {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   padding: 20px; text-align: center; color: var(--ink-2); font-weight: 600; background: rgba(255, 255, 255, .6);
@@ -404,6 +445,10 @@
   .rs-info-grid { grid-template-columns: 1fr; }
   .rs-summary-actions { width: 100%; }
   .rs-viewer-stage { height: clamp(250px, 44vh, 420px); }
+  .rs-stage-nav { width: 38px; height: 38px; }
+  .rs-stage-nav.is-prev { left: 8px; }
+  .rs-stage-nav.is-next { right: 8px; }
+  .rs-stage-nav svg { width: 19px; height: 19px; }
 }
 
 /* ---- folder queue (SAD: 複数フォルダをまとめて読み込む) ---------------------------------- */
